@@ -76,6 +76,13 @@ func TestEditThroughNativeControls(t *testing.T) {
 	if err != nil || reopened.CanvasRatio != "3:4" {
 		t.Fatalf("canvas did not survive reopening: %q, %v", reopened.CanvasRatio, err)
 	}
+	toolbar, _ := surface.Bounds("timeline-toolbar")
+	for _, id := range []string{"ai-edit", "undo", "redo", "split", "remove", "previous-clip", "next-clip", "move-left", "move-right", "clip-tools/trigger"} {
+		r, ok := surface.Bounds(id)
+		if !ok || r.W != 32 || r.H != 32 || r.Y != toolbar.Y {
+			t.Fatalf("toolbar icon %s has inconsistent bounds: %+v", id, r)
+		}
+	}
 	bar, _ := surface.Bounds("title-bar")
 	for _, id := range []string{"toggle-library", "project-name", "open-project", "save-project", "export"} {
 		bounds, ok := surface.Bounds(id)
@@ -237,12 +244,18 @@ func TestEditThroughNativeControls(t *testing.T) {
 		t.Fatal("the AI dialog did not expose the editing prompt")
 	}
 	e.aiPlan = editPlan{Clips: []clip{{Source: 0, In: time.Second, Out: 2 * time.Second}}}
+	e.recordEdit(editRecord{Started: time.Now(), Mode: "AI 粗剪", Backend: "test", Prompt: "保留一秒"}, "已生成方案", e.aiPlan)
 	mount()
 	click("ai-apply")
 	if e.aiOpen || e.duration() != time.Second || e.Clips[0].In != time.Second {
 		t.Fatalf("applying an AI edit failed: %+v", e.Clips)
 	}
 	click("undo")
+	click("ai-history")
+	if _, ok := surface.Bounds("history-cut-0"); !ok || e.EditRecords[0].Status != "已应用" {
+		t.Fatal("missing applied AI cut in history after undo")
+	}
+	click("edit-history/close")
 	e.seek(time.Second)
 	mount()
 	click("split")
@@ -266,7 +279,7 @@ func TestEditThroughNativeControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Clips) != 2 || doc.Clips[0] != e.Clips[0] || doc.Sources[0] != e.Media[0].Path {
+	if len(doc.EditRecords) != 1 || doc.EditRecords[0].Prompt != "保留一秒" || len(doc.Clips) != 2 || doc.Clips[0] != e.Clips[0] || doc.Sources[0] != e.Media[0].Path {
 		t.Fatalf("saved project: %+v", doc)
 	}
 	click("remove")
@@ -531,5 +544,184 @@ func TestTimelineFilmstripShowsTrimmedSourceRange(t *testing.T) {
 		if tc.green && (g <= r || g <= b) || !tc.green && (b <= r || b <= g) {
 			t.Fatalf("wrong frame at %.2f: %d %d %d", tc.x, r, g, b)
 		}
+	}
+}
+
+func TestCompactIconRendering(t *testing.T) {
+	surface, err := ui.NewSurface(32, 32, editorTheme())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer surface.Close()
+	button := compactIconButton("undo", "撤销", "undo-2", nil).Width(32).Height(32).Variant(ui.Secondary)
+	if err := surface.Mount(button); err != nil {
+		t.Fatal(err)
+	}
+	for _, scale := range []int{1, 2} {
+		frame, err := surface.RenderScaled(float64(scale), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var glyph image.Rectangle
+		for y := 0; y < frame.Bounds().Dy(); y++ {
+			for x := 0; x < frame.Bounds().Dx(); x++ {
+				if frame.RGBAAt(x, y).R > 150 {
+					glyph = glyph.Union(image.Rect(x, y, x+1, y+1))
+				}
+			}
+		}
+		if glyph.Empty() || !glyph.In(image.Rect(9*scale, 9*scale, 23*scale, 23*scale)) {
+			t.Fatalf("unexpected icon bounds at scale %d: %v", scale, glyph)
+		}
+	}
+}
+
+func TestTitleBarIconsHaveClearBackground(t *testing.T) {
+	for _, disabled := range []bool{false, true} {
+		surface, err := ui.NewSurface(36, 32, editorTheme())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer surface.Close()
+		if err := surface.Mount(titleBarIcon("save", "保存", "save", nil).Disabled(disabled)); err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range []string{"leave", "move", "down"} {
+			if err := surface.Pointer(ui.PointerEvent{Kind: event, X: 18, Y: 16}); err != nil {
+				t.Fatal(err)
+			}
+			frame, err := surface.Render()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := frame.RGBAAt(6, 16); got != (color.RGBA{R: background.R, G: background.G, B: background.B, A: 255}) {
+				t.Fatalf("disabled=%v event=%s: unexpected button fill %v", disabled, event, got)
+			}
+		}
+	}
+}
+
+func TestDragTrackPlayhead(t *testing.T) {
+	e := &editor{project: project{Media: []media{{Still: true}, {Still: true}}, Clips: []clip{{Out: time.Second}, {Source: 1, Out: time.Second}}}, viewportHeight: 750}
+	s, err := ui.NewSurface(1220, 750, editorTheme())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	mount := func() {
+		t.Helper()
+		if err := s.Mount(e.view()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mount()
+	r, _ := s.Bounds("track-clips")
+	left, width := r.X+10, r.W-20
+	event := func(kind string, x, y float64) {
+		t.Helper()
+		if err := s.Pointer(ui.PointerEvent{Kind: kind, X: x, Y: y}); err != nil {
+			t.Fatal(err)
+		}
+		mount()
+	}
+	event("down", left, r.Y+20)
+	event("move", left+width*.75, r.Y+r.H+8)
+	if e.playhead != 1500*time.Millisecond || e.selection != 1 {
+		t.Fatalf("drag position %v, selection %d", e.playhead, e.selection)
+	}
+	event("move", left-30, r.Y)
+	if e.playhead != 0 {
+		t.Fatal("drag did not clamp to start")
+	}
+	event("up", left+width+30, r.Y)
+	event("move", left, r.Y+20)
+	if e.playhead != 2*time.Second {
+		t.Fatal("release did not retain final position")
+	}
+}
+
+func TestWorkbenchDividerDrags(t *testing.T) {
+	e := &editor{asset: -1, selection: -1, viewportHeight: 750}
+	s, err := ui.NewSurface(1220, 750, editorTheme())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	mount := func() {
+		t.Helper()
+		if err := s.Mount(e.view()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bounds := func(id string) ui.Rect {
+		t.Helper()
+		r, ok := s.Bounds(id)
+		if !ok {
+			t.Fatal(id)
+		}
+		return r
+	}
+	drag := func(id string, dx float64) {
+		t.Helper()
+		r := bounds(id + "/divider")
+		x, y := r.X+r.W/2, r.Y+r.H/2
+		for _, ev := range []ui.PointerEvent{{Kind: "down", X: x, Y: y}, {Kind: "move", X: x + dx, Y: y}, {Kind: "up", X: x + dx, Y: y}} {
+			if err := s.Pointer(ev); err != nil {
+				t.Fatal(err)
+			}
+			mount()
+		}
+	}
+	mount()
+	checkGrips := func(hovered string) {
+		t.Helper()
+		frame, err := s.Render()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"library-split", "inspector-split"} {
+			r := bounds(id + "/divider")
+			want := background
+			if id == hovered {
+				want = accent
+			}
+			pixel := color.NRGBAModel.Convert(frame.At(int(r.X+r.W/2), int(r.Y+r.H/2)))
+			if pixel != want {
+				t.Fatalf("%s while hovering %q: got %v, want %v", id, hovered, pixel, want)
+			}
+		}
+	}
+	checkGrips("")
+	for _, id := range []string{"library-split", "inspector-split"} {
+		r := bounds(id + "/divider")
+		if err := s.Pointer(ui.PointerEvent{Kind: "move", X: r.X + r.W/2, Y: r.Y + 4}); err != nil {
+			t.Fatal(err)
+		}
+		checkGrips(id)
+	}
+	if err := s.Pointer(ui.PointerEvent{Kind: "move", X: 0, Y: 0}); err != nil {
+		t.Fatal(err)
+	}
+	checkGrips("")
+	left, right := bounds("library").W, bounds("inspector").W
+	drag("library-split", 42)
+	if bounds("library").W != left+42 || bounds("inspector").W != right {
+		t.Fatal("left drag changed the wrong pane")
+	}
+	drag("inspector-split", -36)
+	if bounds("library").W != left+42 || bounds("inspector").W != right+36 {
+		t.Fatal("right drag changed the wrong pane")
+	}
+	e.libraryCollapsed = true
+	mount()
+	drag("inspector-split", 12)
+	e.libraryCollapsed = false
+	mount()
+	if bounds("library").W != left+42 || bounds("inspector").W != right+24 {
+		t.Fatal("collapse lost sidebar widths")
+	}
+	drag("library-split", 2000)
+	if bounds("preview").W < 384 || bounds("inspector").W != right+24 {
+		t.Fatal("sidebar drag squeezed adjacent panes")
 	}
 }

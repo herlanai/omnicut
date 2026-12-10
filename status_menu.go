@@ -108,6 +108,8 @@ func (e *editor) replaceProject(p project, path string) {
 	e.asset, e.selection, e.undo, e.redo = -1, -1, nil, nil
 	e.aiPlan = editPlan{}
 	e.libraryScroll = ui.ScrollState{}
+	e.layerScroll = ui.ScrollState{}
+	e.selectedLevel = 0
 	e.seek(0)
 }
 

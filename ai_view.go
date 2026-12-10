@@ -47,6 +47,7 @@ func (e *editor) startAI(automatic bool) {
 		e.startAutoEdit(config, prompt)
 		return
 	}
+	record := editRecord{Started: time.Now(), Mode: "AI 粗剪", Backend: config.Backend, Prompt: prompt}
 	snapshot, ffmpeg := e.project, e.ffmpeg
 	e.aiPlan, e.aiMessage = editPlan{}, "正在分析停顿和镜头变化，并生成剪辑方案…"
 	ctx, cancel := context.WithTimeout(e.ctx, 5*time.Minute)
@@ -57,13 +58,16 @@ func (e *editor) startAI(automatic bool) {
 		return func() {
 			e.aiCancel = nil
 			if !e.aiOpen {
+				e.recordEdit(record, "已取消", editPlan{})
 				e.status = "已取消 AI 粗剪"
 				return
 			}
 			if err != nil {
 				e.aiMessage = err.Error()
+				e.recordEdit(record, "生成失败", editPlan{})
 				return
 			}
+			e.recordEdit(record, "已生成方案", plan)
 			e.aiPlan = plan
 			e.aiMessage = fmt.Sprintf("生成 %d 个片段，预计 %s。%s", len(plan.Clips), timecode(plan.duration()), plan.Summary)
 		}, nil
@@ -79,6 +83,10 @@ func (e *editor) applyAI() {
 		e.aiMessage = err.Error()
 		return
 	}
+	// Only the most recently generated plan can be applied from this dialog.
+	if n := len(e.EditRecords); n > 0 && e.EditRecords[n-1].Status == "已生成方案" {
+		e.EditRecords[n-1].Status = "已应用"
+	}
 	e.closeAI()
 	e.aiPlan = editPlan{}
 	e.finishEdit(previous, 0)
@@ -87,9 +95,9 @@ func (e *editor) applyAI() {
 
 func (e *editor) aiDialog() *ui.Element {
 	if !e.aiOpen {
-		return ui.Dialog("ai-dialog", "AI 粗剪", false, nil)
+		return appDialog("ai-dialog", "AI 粗剪", false, nil)
 	}
-	return ui.Dialog("ai-dialog", "AI 粗剪", true, e.closeAI,
+	return appDialog("ai-dialog", "AI 粗剪", true, e.closeAI,
 		label("ai-provider", "当前后端 · "+e.config.Backend+"，将发送剪辑要求与时长、停顿及镜头切点。").Wrap(true),
 		label("ai-prompt-label", "剪辑要求"),
 		ui.Textarea("ai-prompt", "剪辑要求", e.aiPrompt).Height(90).Disabled(e.busy),

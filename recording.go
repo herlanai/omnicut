@@ -250,5 +250,5 @@ func (e *editor) recordingDialog() *ui.Element {
 		start = "框选区域…"
 	}
 	fields = append(fields, ui.Checkbox("record-mic", "录制麦克风旁白", o.microphone, func(v bool) { o.microphone = v }), label("record-location", "停止后自动导入媒体库，原片保存到「影片/omnicut」。").Wrap(true), action("record-start", start, 110, false, e.beginRecording))
-	return ui.Dialog("record-dialog", "新建录屏", e.recordDialogOpen, func() { e.recordDialogOpen = false }, fields...).Width(440)
+	return appDialog("record-dialog", "新建录屏", e.recordDialogOpen, func() { e.recordDialogOpen = false }, fields...).Width(440)
 }

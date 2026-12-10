@@ -81,7 +81,7 @@ func (e *editor) openSettings() {
 func (e *editor) settingsDialog() *ui.Element {
 	f := e.form
 	if f == nil {
-		return ui.Dialog("settings", "设置", false, nil)
+		return appDialog("settings", "设置", false, nil)
 	}
 	var buttons []*ui.Element
 	for _, b := range backendOptions {
@@ -165,5 +165,5 @@ func (e *editor) settingsDialog() *ui.Element {
 		e.status = "设置已保存"
 		close()
 	})))
-	return ui.Dialog("settings", "设置", true, close, controls...).Width(650)
+	return appDialog("settings", "设置", true, close, controls...).Width(650)
 }

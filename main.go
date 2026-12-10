@@ -7,6 +7,7 @@ import (
 	"image"
 	"log"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,8 +25,14 @@ const (
 )
 
 type editor struct {
+	overlaySelection int // 1-based, zero selects the main track
+	trackDrag        *trackDrag
+	assetDrag        *assetDrag
+	overlayFrames    []image.Image
+	selectedLevel    int
+	layerScroll      ui.ScrollState
 	ratioMenu        ui.MenuState
-	clipMenu         ui.MenuState
+	clipMenu         ui.ContextMenuState
 	recordOptions    recordingOptions
 	recordDialogOpen bool
 	recording        *recordingSession
@@ -35,31 +42,37 @@ type editor struct {
 	ctx              context.Context
 
 	project
-	path, ffmpeg, status     string
-	dirty, busy              bool
-	asset, selection         int
-	source                   bool
-	playhead, sourcePosition time.Duration
-	frame                    image.Image
-	frameCancel              context.CancelFunc
-	frameRequest             uint64
-	playing                  bool
-	playEpoch                time.Time
-	undo, redo               [][]clip
-	filmstrip                filmstripCache
-	libraryCollapsed         bool
-	librarySurface           *ui.Surface
-	libraryScroll            ui.ScrollState
-	viewportHeight           float64
-	exportOpen               bool
-	aiOpen                   bool
-	aiPrompt                 *ui.TextBuffer
-	config                   aiSettings
-	form                     *settingsForm
-	aiPlan                   editPlan
-	aiMessage                string
-	aiCancel                 context.CancelFunc
-	autoEdit                 *autoEditRun
+	path, ffmpeg, status         string
+	dirty, busy                  bool
+	asset, selection             int
+	source                       bool
+	playhead, sourcePosition     time.Duration
+	frame                        image.Image
+	frameCancel                  context.CancelFunc
+	frameRequest                 uint64
+	playing                      bool
+	playEpoch                    time.Time
+	undo, redo                   []timelineState
+	filmstrip                    filmstripCache
+	libraryWidth, inspectorWidth float64
+	dividerDrag                  *dividerDrag
+	viewportWidth                float64
+	libraryCollapsed             bool
+	librarySurface               *ui.Surface
+	libraryScroll                ui.ScrollState
+	viewportHeight               float64
+	exportOpen                   bool
+	aiOpen                       bool
+	aiPrompt                     *ui.TextBuffer
+	config                       aiSettings
+	form                         *settingsForm
+	historyOpen                  bool
+	historyPage                  int
+	historyScroll                ui.ScrollState
+	aiPlan                       editPlan
+	aiMessage                    string
+	aiCancel                     context.CancelFunc
+	autoEdit                     *autoEditRun
 }
 
 func main() {
@@ -112,7 +125,7 @@ func main() {
 						menuUpdates <- state
 					}
 					if bounds, ok := s.Bounds("workspace"); ok {
-						e.viewportHeight = bounds.H
+						e.viewportWidth, e.viewportHeight = bounds.W, bounds.H
 					}
 					if s == themedSurface {
 						return nil
@@ -322,12 +335,16 @@ func (e *editor) selectMedia(i int) {
 		return
 	}
 	e.pause()
+	e.overlaySelection = 0
 	e.asset, e.selection, e.source = i, -1, true
 	e.sourcePosition = 0
 	e.frame = e.Media[i].Poster
 }
 
 func (e *editor) finishEdit(previous []clip, at time.Duration) {
+	e.commitTimeline(timelineState{e.PositionedBase, previous, e.Layers}, at)
+}
+func (e *editor) commitTimeline(previous timelineState, at time.Duration) {
 	if len(e.undo) >= 60 {
 		e.undo = e.undo[1:]
 	}
@@ -341,13 +358,32 @@ func (e *editor) addMedia(index int) {
 	if e.busy {
 		return
 	}
-	previous, at := e.Clips, e.duration()
+	if e.firstLevel() == 1 && index >= 0 && index < len(e.Media) {
+		previous := e.timelineState()
+		var at time.Duration
+		bottom := e.Layers[0]
+		if len(bottom) > 0 {
+			at = bottom[len(bottom)-1].end()
+		}
+		pos, err := e.placeClip(clip{Source: index, Out: e.Media[index].Duration}, 1, at)
+		if err != nil {
+			e.status = err.Error()
+			return
+		}
+		e.commitTimeline(previous, pos)
+		e.selectedLevel, e.overlaySelection, e.selection = 1, len(e.Layers[0]), -1
+		return
+	}
+	previous, at := e.Clips, e.start(len(e.Clips))
 	if e.project.appendSource(index) {
 		e.finishEdit(previous, at)
 	}
 }
 
 func (e *editor) split() {
+	if e.editUpperLayer(func(p *project, i int, offset time.Duration) (int, bool) { return i + 1, p.split(i, offset) }) {
+		return
+	}
 	i, offset := e.clipAt(e.playhead)
 	previous := e.Clips
 	if !e.source && e.project.split(i, offset) {
@@ -356,6 +392,9 @@ func (e *editor) split() {
 }
 
 func (e *editor) trim(trimStart bool) {
+	if e.editUpperLayer(func(p *project, i int, offset time.Duration) (int, bool) { return i, p.trimAt(i, offset, trimStart) }) {
+		return
+	}
 	index, offset := e.clipAt(e.playhead)
 	previous := e.Clips
 	if !e.busy && !e.source && e.project.trimAt(index, offset, trimStart) {
@@ -368,6 +407,9 @@ func (e *editor) trim(trimStart bool) {
 }
 
 func (e *editor) duplicate() {
+	if e.editUpperLayer(func(p *project, i int, offset time.Duration) (int, bool) { return i + 1, p.duplicateClip(i) }) {
+		return
+	}
 	index, previous := e.selection, e.Clips
 	if !e.busy && !e.source && e.project.duplicateClip(index) {
 		e.finishEdit(previous, e.start(index+1))
@@ -375,6 +417,14 @@ func (e *editor) duplicate() {
 }
 
 func (e *editor) merge() {
+	if e.editUpperLayer(func(p *project, i int, offset time.Duration) (int, bool) {
+		if i+1 >= len(e.selectedClips()) || e.selectedClips()[i].end() != e.selectedClips()[i+1].Start {
+			return i, false
+		}
+		return i, p.mergeNext(i)
+	}) {
+		return
+	}
 	index, previous := e.selection, e.Clips
 	if !e.busy && !e.source && e.project.mergeNext(index) {
 		e.finishEdit(previous, e.playhead)
@@ -382,6 +432,12 @@ func (e *editor) merge() {
 }
 
 func (e *editor) remove() {
+	if i := e.overlaySelection - 1; i >= 0 && i < len(e.selectedClips()) {
+		previous := e.timelineState()
+		e.setLayerClips(e.selectedLevel, slices.Delete(slices.Clone(e.selectedClips()), i, i+1))
+		e.commitTimeline(previous, e.playhead)
+		return
+	}
 	previous := e.Clips
 	if e.project.removeClip(e.selection) {
 		e.finishEdit(previous, e.playhead)
@@ -389,20 +445,24 @@ func (e *editor) remove() {
 }
 
 func (e *editor) move(delta int) {
+	if e.editUpperLayer(func(p *project, i int, offset time.Duration) (int, bool) { return i + delta, p.moveClip(i, i+delta) }) {
+		return
+	}
 	previous, to := e.Clips, e.selection+delta
 	if e.project.moveClip(e.selection, to) {
 		e.finishEdit(previous, e.start(to))
 	}
 }
 
-func (e *editor) history(from, to *[][]clip) {
+func (e *editor) history(from, to *[]timelineState) {
 	if len(*from) == 0 {
 		return
 	}
 	last := len(*from) - 1
-	*to = append(*to, e.Clips)
-	e.Clips = (*from)[last]
-	(*from)[last] = nil
+	*to = append(*to, e.timelineState())
+	e.PositionedBase = (*from)[last].positionedBase
+	e.Clips, e.Layers = (*from)[last].main, (*from)[last].layers
+	(*from)[last] = timelineState{}
 	*from = (*from)[:last]
 	e.dirty = true
 	e.seek(e.playhead)
@@ -418,6 +478,7 @@ func (e *editor) pause() {
 }
 
 func (e *editor) seek(at time.Duration) {
+	e.overlaySelection = 0
 	e.pause()
 	e.source = false
 	e.playhead = min(max(0, at), e.duration())
@@ -453,33 +514,56 @@ func (e *editor) togglePlayback() {
 	if *position >= length {
 		*position = 0
 	}
+	e.overlaySelection = 0
 	e.playing = true
 	e.playEpoch = time.Now().Add(-*position)
 	e.updatePreview(true)
 }
 
 func (e *editor) updatePreview(next bool) {
+	var m media
+	type layerFrame struct {
+		path     string
+		position time.Duration
+		index    int
+	}
+	var videos []layerFrame
 	var c clip
 	var offset time.Duration
 	previous := e.asset
+	e.overlayFrames = nil
 	if e.source {
 		c = clip{Source: e.asset, Out: e.Media[e.asset].Duration}
 		offset = e.sourcePosition
+		m = e.Media[c.Source]
 	} else {
-		index, local := e.clipAt(e.playhead)
-		e.selection = index
-		if index < 0 {
+		i, local := e.clipAt(e.playhead)
+		e.selection = i
+		if i >= 0 {
+			c, offset = e.Clips[i], local
+			e.asset = c.Source
+			m = e.Media[c.Source]
+		} else {
 			e.frame = nil
-			return
 		}
-		c, offset = e.Clips[index], local
-		e.asset = c.Source
+		at := min(e.playhead, max(0, e.duration()-1))
+		for _, l := range e.Layers {
+			if i := l.at(at); i >= 0 {
+				o := l[i]
+				m := e.Media[o.Clip.Source]
+				if !m.Still && m.Path != "" {
+					videos = append(videos, layerFrame{m.Path, o.Clip.In + (at - o.Start), len(e.overlayFrames)})
+				}
+				e.overlayFrames = append(e.overlayFrames, m.Poster)
+			}
+		}
 	}
-	m := e.Media[c.Source]
 	if !next || previous != c.Source || m.Still {
 		e.frame = m.Poster
 	}
-	if m.Still && !next {
+	needBase := m.Path != "" && !m.Still
+	needOverlay := len(videos) > 0
+	if !next && !needBase && !needOverlay {
 		return
 	}
 
@@ -492,8 +576,14 @@ func (e *editor) updatePreview(next bool) {
 		defer cancel()
 		start := time.Now()
 		var frame image.Image
-		if !m.Still && ffmpeg != "" {
+		if needBase && ffmpeg != "" {
 			frame, _ = videoFrame(ctx, ffmpeg, m.Path, position)
+		}
+		frames := make([]image.Image, len(videos))
+		for j, v := range videos {
+			if ffmpeg != "" && ctx.Err() == nil {
+				frames[j], _ = videoFrame(ctx, ffmpeg, v.path, v.position)
+			}
 		}
 		if next {
 			timer := time.NewTimer(max(0, 160*time.Millisecond-time.Since(start)))
@@ -507,6 +597,11 @@ func (e *editor) updatePreview(next bool) {
 		return func() {
 			if e.frameRequest != request {
 				return
+			}
+			for j, f := range frames {
+				if f != nil {
+					e.overlayFrames[videos[j].index] = f
+				}
 			}
 			if frame != nil {
 				e.frame = frame

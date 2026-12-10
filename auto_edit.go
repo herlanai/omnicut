@@ -9,6 +9,7 @@ import (
 
 // Preserve the timeline and monitor until the whole edit can be committed.
 type autoEditRun struct {
+	record                   editRecord
 	previous                 []clip
 	source                   bool
 	asset, selection         int
@@ -22,7 +23,7 @@ func (e *editor) startAutoEdit(config aiSettings, prompt string) {
 	e.pause()
 	snapshot, ffmpeg := e.project, e.ffmpeg
 	ctx, cancel := context.WithTimeout(e.ctx, 5*time.Minute)
-	r := &autoEditRun{previous: e.Clips, source: e.source, asset: e.asset, selection: e.selection, playhead: e.playhead, sourcePosition: e.sourcePosition, frame: e.frame, cancel: cancel}
+	r := &autoEditRun{record: editRecord{Started: time.Now(), Mode: "自动剪辑", Backend: config.Backend, Prompt: prompt}, previous: e.Clips, source: e.source, asset: e.asset, selection: e.selection, playhead: e.playhead, sourcePosition: e.sourcePosition, frame: e.frame, cancel: cancel}
 	e.autoEdit, e.busy, e.aiOpen, e.status = r, true, false, "正在准备自动剪辑"
 	dispatch := e.env.RunTask
 	// Wait for the UI to apply each update before advancing the worker.
@@ -87,11 +88,12 @@ func (e *editor) startAutoEdit(config aiSettings, prompt string) {
 				err = ctx.Err()
 			}
 			if err != nil {
-				e.endAutoEdit(r, "自动剪辑中止："+err.Error())
+				e.endAutoEdit(r, "执行失败", "自动剪辑中止："+err.Error())
 				return
 			}
 			cancel()
 			e.autoEdit, e.busy = nil, false
+			e.recordEdit(r.record, "已完成", plan)
 			e.finishEdit(r.previous, 0)
 			e.status = fmt.Sprintf("自动剪辑完成 · %d 个片段 · %s · 可撤销", len(plan.Clips), timecode(plan.duration()))
 			e.togglePlayback()
@@ -99,7 +101,7 @@ func (e *editor) startAutoEdit(config aiSettings, prompt string) {
 	})
 }
 
-func (e *editor) endAutoEdit(r *autoEditRun, message string) {
+func (e *editor) endAutoEdit(r *autoEditRun, status, message string) {
 	if e.autoEdit != r {
 		return
 	}
@@ -107,5 +109,6 @@ func (e *editor) endAutoEdit(r *autoEditRun, message string) {
 	e.pause()
 	e.Clips, e.asset, e.selection = r.previous, r.asset, r.selection
 	e.source, e.playhead, e.sourcePosition, e.frame = r.source, r.playhead, r.sourcePosition, r.frame
+	e.recordEdit(r.record, status, editPlan{})
 	e.autoEdit, e.busy, e.status = nil, false, message
 }

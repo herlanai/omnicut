@@ -13,24 +13,36 @@ import (
 const maxProjectSize = 8 << 20
 
 type projectFile struct {
-	CanvasRatio string        `json:",omitempty"`
-	Captions    *captionTrack `json:",omitempty"`
-	Version     int
-	Sources     []string
-	Clips       []clip
+	PositionedBase bool          `json:",omitempty"`
+	Layers         []videoLayer  `json:",omitempty"`
+	Overlays       []overlayClip `json:",omitempty"`
+	EditRecords    []editRecord  `json:",omitempty"`
+	CanvasRatio    string        `json:",omitempty"`
+	Captions       *captionTrack `json:",omitempty"`
+	Version        int
+	Sources        []string
+	Clips          []clip
 }
 
 func (p project) save(path string) error {
 	if err := p.validateTimeline(p.Clips); err != nil {
 		return err
 	}
-	doc := projectFile{Version: 1, Clips: p.Clips, CanvasRatio: p.CanvasRatio}
+	doc := projectFile{EditRecords: p.EditRecords, Version: 1, Clips: p.Clips, CanvasRatio: p.CanvasRatio}
 	if len(p.Captions.Cues) > 0 {
 		if err := p.Captions.validate(p.Media); err != nil {
 			return err
 		}
 		doc.Captions = &p.Captions
 		doc.Version = 2
+	}
+	if len(p.Layers) > 0 {
+		if err := p.validateOverlays(); err != nil {
+			return err
+		}
+		doc.Version = 4
+		doc.Layers = p.Layers
+		doc.PositionedBase = p.firstLevel() == 1
 	}
 	for _, m := range p.Media {
 		doc.Sources = append(doc.Sources, m.Path)
@@ -75,7 +87,7 @@ func readProject(path string) (projectFile, error) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return doc, err
 	}
-	if doc.Version != 1 && doc.Version != 2 {
+	if doc.Version != 1 && doc.Version != 2 && doc.Version != 3 && doc.Version != 4 {
 		return doc, fmt.Errorf("不支持工程版本 %d", doc.Version)
 	}
 	if doc.CanvasRatio != "" && (project{CanvasRatio: doc.CanvasRatio}).canvasRatio().label != doc.CanvasRatio {
@@ -94,7 +106,7 @@ func loadProject(ctx context.Context, ffmpeg, path string) (project, error) {
 	if err != nil {
 		return project{}, err
 	}
-	p := project{CanvasRatio: doc.CanvasRatio}
+	p := project{CanvasRatio: doc.CanvasRatio, EditRecords: doc.EditRecords[max(0, len(doc.EditRecords)-maxEditRecords):]}
 	for _, source := range doc.Sources {
 		m, err := inspect(ctx, ffmpeg, source)
 		if err != nil {
@@ -110,6 +122,14 @@ func loadProject(ctx context.Context, ffmpeg, path string) (project, error) {
 			return project{}, err
 		}
 		p.Captions = *doc.Captions
+	}
+	p.Layers = doc.Layers
+	p.PositionedBase = doc.PositionedBase
+	if doc.Version <= 3 && len(doc.Overlays) > 0 {
+		p.Layers = []videoLayer{doc.Overlays}
+	}
+	if err := p.validateOverlays(); err != nil {
+		return project{}, err
 	}
 	return p, nil
 }

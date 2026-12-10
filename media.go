@@ -173,7 +173,10 @@ func encode(ctx context.Context, ffmpeg, destination string, p project, preset e
 	if err := p.validateTimeline(p.Clips); err != nil {
 		return err
 	}
-	if len(p.Clips) == 0 {
+	if err := p.validateOverlays(); err != nil {
+		return err
+	}
+	if p.duration() == 0 {
 		return errors.New("时间线为空")
 	}
 	if target, err := os.Stat(destination); err == nil {
@@ -189,16 +192,12 @@ func encode(ctx context.Context, ffmpeg, destination string, p project, preset e
 	}
 	defer os.RemoveAll(dir)
 	var files strings.Builder
-	for i, c := range p.Clips {
-		m := p.Media[c.Source]
+	for i, span := range p.renderIntervals() {
 		extension := "mp4"
-		var args []string
 		if preset.extension == "mp3" {
 			extension = "wav"
-			args = audioSegment(m, c)
-		} else {
-			args = preset.videoSegment(m, c)
 		}
+		args := p.segmentArgs(preset, span)
 		name := fmt.Sprintf("segment-%06d.%s", i, extension)
 		args = append(args, name)
 		if err := runFFmpeg(ctx, ffmpeg, dir, args...); err != nil {

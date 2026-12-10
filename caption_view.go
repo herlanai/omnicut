@@ -89,11 +89,11 @@ func (e *editor) generateCaptions(recognize bool) {
 func (e *editor) captionsDialog() *ui.Element {
 	f := e.captionForm
 	if f == nil {
-		return ui.Dialog("captions", "字幕与配音", false, nil)
+		return appDialog("captions", "字幕与配音", false, nil)
 	}
 	sources := append([]ui.Option{{ID: "auto", Label: "自动识别"}}, subtitleLanguages...)
 	targets := append([]ui.Option{{ID: "original", Label: "保留原文"}}, subtitleLanguages...)
-	return ui.Dialog("captions", "字幕与配音", true, e.closeCaptions,
+	return appDialog("captions", "字幕与配音", true, e.closeCaptions,
 		label("caption-src-label", "语音语言"), ui.Select("caption-src", "语音语言", &f.source, sources, func(v string) { f.source.Value = v }).Disabled(e.busy),
 		label("caption-target-label", "字幕语言"), ui.Select("caption-target", "字幕语言", &f.target, targets, func(v string) { f.target.Value = v }).Disabled(e.busy),
 		ui.Checkbox("caption-voice", "导出时按字幕语言配音，降低原声", f.dub, func(v bool) { f.dub = v }).Disabled(e.busy),

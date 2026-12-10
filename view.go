@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"path/filepath"
 	"time"
@@ -11,17 +12,17 @@ import (
 )
 
 var (
-	background    = rgb(0x080e19)
-	panel         = rgb(0x111d29)
-	inset         = rgb(0x060a10)
-	border        = rgb(0x30414c)
-	ink           = rgb(0xedf6f4)
-	muted         = rgb(0xacbfc4)
-	accent        = rgb(0x21e79a)
-	mint          = rgb(0xb2f8ce)
-	selectionFill = rgb(0x164b40)
-	clipFill      = rgb(0x20323e)
-	clipBorder    = rgb(0x48616b)
+	background    = rgb(0x080808)
+	panel         = rgb(0x151515)
+	inset         = rgb(0x030303)
+	border        = rgb(0x373737)
+	ink           = rgb(0xf1f4ef)
+	muted         = rgb(0xafb5ac)
+	accent        = rgb(0x54e978)
+	mint          = rgb(0xa8f5b4)
+	selectionFill = rgb(0x194427)
+	clipFill      = rgb(0x242824)
+	clipBorder    = rgb(0x4e5b4e)
 )
 
 func rgb(hex uint32) color.NRGBA {
@@ -30,10 +31,10 @@ func rgb(hex uint32) color.NRGBA {
 
 func editorTheme() ui.Theme {
 	t := ui.NewTheme(true)
-	t.Background, t.Surface, t.Muted = background, panel, rgb(0x1d303c)
+	t.Background, t.Surface, t.Muted = background, panel, rgb(0x252525)
 	t.Text, t.MutedText, t.Border = ink, muted, border
-	t.Hover, t.Selection = rgb(0x2b4350), selectionFill
-	t.Accent, t.AccentText, t.Focus = accent, rgb(0x06251b), mint
+	t.Hover, t.Selection = rgb(0x263b29), selectionFill
+	t.Accent, t.AccentText, t.Focus = accent, rgb(0x08240f), mint
 	t.Style = ui.StyleNova
 	t.Height, t.Radius, t.FontSize = 32, 7, 13
 	return t
@@ -82,7 +83,7 @@ const (
 	workspaceGap        = 8
 	headerHeight        = 38
 	headerControlHeight = 32
-	timelineHeight      = 210
+	timelineHeight      = 205
 	statusHeight        = 17
 )
 
@@ -91,7 +92,7 @@ func (e *editor) view() *ui.Element {
 	if height == 0 {
 		height = initialHeight
 	}
-	workbenchHeight := height - 2*workspacePadding - 3*workspaceGap - headerHeight - timelineHeight - statusHeight
+	workbenchHeight := height - 2*workspacePadding - 3*workspaceGap - headerHeight - e.timelineHeight() - statusHeight
 	name := e.name()
 	if e.dirty {
 		name += " •"
@@ -102,38 +103,51 @@ func (e *editor) view() *ui.Element {
 	}
 	header := ui.Row("header",
 		ui.Row("traffic-space").Width(78),
-		ui.IconButton("toggle-library", toggleLabel, lucide.Must(toggleIcon), func() {
+		titleBarIcon("toggle-library", toggleLabel, toggleIcon, func() {
 			e.libraryCollapsed = !e.libraryCollapsed
-		}).Height(headerControlHeight).Variant(ui.Secondary),
+		}),
 		ui.Row("title-drag",
 			label("project-name", shortName(name, 40)).Height(headerControlHeight).Grow(1),
 		).Grow(1).Height(headerControlHeight),
-		ui.IconButton("open-settings", "设置", lucide.Must("sliders-horizontal"), e.openSettings).Height(headerControlHeight).Variant(ui.Secondary).Disabled(e.busy),
-		ui.IconButton("open-project", "打开工程", lucide.Must("folder-open"), e.open).Height(headerControlHeight).Variant(ui.Secondary).Disabled(e.busy),
-		ui.IconButton("save-project", "保存", lucide.Must("save"), e.save).Height(headerControlHeight).Variant(ui.Secondary).Disabled(e.busy || !e.dirty),
-		action("export", "导出", 102, e.busy || len(e.Clips) == 0 || e.ffmpeg == "", func() { e.exportOpen = true }),
+		titleBarIcon("open-settings", "设置", "sliders-horizontal", e.openSettings).Disabled(e.busy),
+		titleBarIcon("open-project", "打开工程", "folder-open", e.open).Disabled(e.busy),
+		titleBarIcon("save-project", "保存", "save", e.save).Disabled(e.busy || !e.dirty),
+		action("export", "导出", 102, e.busy || e.duration() == 0 || e.ffmpeg == "", func() { e.exportOpen = true }),
 	).Height(headerControlHeight).Gap(9)
 	titleBar := ui.Column("title-bar",
 		ui.Row("title-bar-inset").Height((headerHeight-headerControlHeight)/2),
 		header,
 	).Height(headerHeight).Gap(0)
-	var panels []*ui.Element
-	if !e.libraryCollapsed {
-		panels = append(panels, e.library().Height(workbenchHeight))
-	}
-	panels = append(panels, e.preview().Height(workbenchHeight), e.inspector().Height(workbenchHeight))
-	workbench := ui.Row("workbench", panels...).Gap(workspaceGap).Height(workbenchHeight)
+	workbench := e.workbench(workbenchHeight)
 	status := ui.Row("status-bar",
 		label("status", shortName(e.status, 105)).Grow(1),
 		label("status-format", "MP4 视频 / MP3 音频").Width(143),
 	).Height(statusHeight)
-	root := ui.Column("workspace", titleBar, workbench, e.timeline(), status, e.exportDialog(), e.aiDialog(), e.settingsDialog(), e.captionsDialog(), e.recordingDialog()).Padding(workspacePadding).Gap(workspaceGap)
+	root := ui.Column("workspace", titleBar, workbench, e.timeline(), status, e.exportDialog(), e.aiDialog(), e.editHistoryDialog(), e.settingsDialog(), e.captionsDialog(), e.recordingDialog()).Padding(workspacePadding).Gap(workspaceGap)
 	return backgroundOf(root, background, 0)
+}
+
+// Use the 14-point glyph while keeping the button's independent hit area.
+func compactIconButton(id, label, name string, run func()) *ui.Element {
+	return ui.IconButton(id, label, lucide.Must(name), run).Size(ui.ControlXS).Width(36).Height(36)
+}
+
+func appDialog(id, title string, open bool, dismiss func(), content ...*ui.Element) *ui.Element {
+	header := ui.Row(id+"/header", ui.Heading(id+"/title", title, 3).Grow(1),
+		compactIconButton(id+"/close", "关闭", "x", dismiss).Width(32).Height(32).Variant(ui.Ghost))
+	return ui.Modal(id, title, open, dismiss, append([]*ui.Element{header}, content...)...)
+}
+
+func titleBarIcon(id, label, name string, run func()) *ui.Element {
+	return compactIconButton(id, label, name, run).Height(headerControlHeight).Variant(ui.Ghost).
+		WithSurfacePainter(func(_ *ui.Painter, s ui.SurfaceAppearance) bool {
+			return s.Part == ui.SurfaceBody
+		}, false)
 }
 
 func libraryIcon(id, label, icon string, disabled bool, run func()) *ui.Element {
 	const size = 28
-	button := ui.IconButton(id, label, lucide.Must(icon), run).Width(size).Height(size).Variant(ui.Ghost).Disabled(disabled)
+	button := compactIconButton(id, label, icon, run).Width(size).Height(size).Variant(ui.Ghost).Disabled(disabled)
 	return ui.Column(id+"-control", button, ui.Tooltip(id+"-hint", id, label)).Width(size).Height(size)
 }
 
@@ -155,14 +169,18 @@ func (e *editor) library() *ui.Element {
 		showAdd := false
 		if e.librarySurface != nil {
 			_, showAdd = e.librarySurface.Bounds(hintID)
+			showAdd = showAdd || e.librarySurface.Focused() == id+"-add"
+		}
+		if e.assetDrag != nil && e.assetDrag.source == i {
+			showAdd = e.assetDrag.showAdd
 		}
 		selectRegion := func(suffix string) *ui.Element {
-			return ui.ActionRow(id+suffix, "预览："+m.name(), func() { e.selectMedia(i) }).PaintSurface(nil)
+			return ui.ActionRow(id+suffix, "预览："+m.name(), func() { e.selectMedia(i) }).PaintSurface(nil).OnPointer(e.assetPointer(i, showAdd))
 		}
 		const tileHeight, footerHeight, insetRight, addSize = 114, 31, 8, 28
 		regions := []*ui.Element{selectRegion("-preview").Height(tileHeight)}
 		if showAdd && !e.busy {
-			add := ui.IconButton(id+"-add", "添加到时间线："+m.name(), lucide.Must("plus"), func() { e.addMedia(i) }).Width(addSize).Height(addSize)
+			add := compactIconButton(id+"-add", "添加到时间线："+m.name(), "plus", func() { e.addMedia(i) }).Width(addSize).Height(addSize)
 			regions = []*ui.Element{
 				selectRegion("-preview").Height(tileHeight - footerHeight - addSize),
 				ui.Row(id+"-action-row", selectRegion("-lower-preview").Grow(1).Height(addSize), add,
@@ -206,7 +224,7 @@ func (e *editor) library() *ui.Element {
 		}
 	}
 	body := ui.ScrollArea("library-scroll", &e.libraryScroll, items...).Gap(5).Height(1).Grow(1)
-	return panelBox("library", header, body).Width(350)
+	return panelBox("library", header, body)
 }
 
 func (e *editor) preview() *ui.Element {
@@ -225,14 +243,23 @@ func (e *editor) preview() *ui.Element {
 		x, y := r.X+(r.W-w)/2, r.Y+(r.H-h)/2
 		canvas := ui.Rect{X: x, Y: y, W: w, H: h}
 		p.Fill(canvas, rgb(0), 0)
-		if e.frame != nil && !e.frame.Bounds().Empty() {
-			b := e.frame.Bounds()
+		drawLayer := func(frame image.Image) {
+			if frame == nil || frame.Bounds().Empty() {
+				return
+			}
+			b := frame.Bounds()
 			fit := min(w/float64(b.Dx()), h/float64(b.Dy()))
 			fw, fh := float64(b.Dx())*fit, float64(b.Dy())*fit
-			p.Image(ui.Rect{X: x + (w-fw)/2, Y: y + (h-fh)/2, W: fw, H: fh}, e.frame, 0)
+			p.Image(ui.Rect{X: x + (w-fw)/2, Y: y + (h-fh)/2, W: fw, H: fh}, frame, 0)
+		}
+		drawLayer(e.frame)
+		if !e.source {
+			for _, f := range e.overlayFrames {
+				drawLayer(f)
+			}
 		}
 		p.Stroke(canvas, border, 0, 1)
-		if e.frame != nil {
+		if e.frame != nil || (!e.source && e.duration() > 0) {
 			return
 		}
 		cx, cy := x+w/2, y+h/2
@@ -281,10 +308,13 @@ func (e *editor) ratioSelector() *ui.Element {
 
 func (e *editor) inspector() *ui.Element {
 	if r := e.autoEdit; r != nil {
-		return panelBox("inspector", title("auto-title", "AI 自动剪辑"), action("auto-stop", "停止并还原", 0, false, func() { e.endAutoEdit(r, "已停止自动剪辑，原时间线已还原") }).Variant(ui.Outline), ui.Text("auto-step", e.status).Wrap(true), label("auto-detail", r.detail).Wrap(true)).Width(174)
+		return panelBox("inspector", title("auto-title", "AI 自动剪辑"), action("auto-stop", "停止并还原", 0, false, func() { e.endAutoEdit(r, "已停止并还原", "已停止自动剪辑，原时间线已还原") }).Variant(ui.Outline), ui.Text("auto-step", e.status).Wrap(true), label("auto-detail", r.detail).Wrap(true))
 	}
 	rows := []*ui.Element{title("inspector-title", "属性").Height(22), ui.Separator("inspector-line", false)}
 	switch {
+	case e.overlaySelection > 0 && e.overlaySelection <= len(e.selectedClips()):
+		o := e.selectedClips()[e.overlaySelection-1]
+		rows = append(rows, details("file", fmt.Sprintf("图层 %d 片段", e.selectedLevel+1-e.firstLevel()), e.Media[o.Clip.Source].name()), details("position", "时间线位置", timecode(o.Start)), details("source-range", "源素材范围", timecode(o.Clip.In)+" – "+timecode(o.Clip.Out)))
 	case e.selection >= 0:
 		c := e.Clips[e.selection]
 		m := e.Media[c.Source]
@@ -297,7 +327,7 @@ func (e *editor) inspector() *ui.Element {
 	default:
 		rows = append(rows, label("inspector-empty", "选中素材或片段后查看属性").Wrap(true))
 	}
-	return panelBox("inspector", rows...).Width(174)
+	return panelBox("inspector", rows...)
 }
 
 func details(id, name, value string) *ui.Element {
@@ -307,28 +337,55 @@ func details(id, name, value string) *ui.Element {
 func (e *editor) timeline() *ui.Element {
 	total := e.duration()
 	index, offset := e.clipAt(e.playhead)
-	cannotSplit := !e.canSplit(index, offset)
+	selected, count := e.selection, len(e.Clips)
+	canMerge := e.canMergeNext(selected)
 	var lengthAtHead time.Duration
 	if index >= 0 {
 		lengthAtHead = e.Clips[index].length()
 	}
-	editMenu := ui.DropdownMenu("clip-tools", "片段工具", &e.clipMenu, []ui.MenuItem{
+	if i := e.overlaySelection - 1; i >= 0 && i < len(e.selectedClips()) {
+		selected, count = i, len(e.selectedClips())
+		o := e.selectedClips()[i]
+		offset, lengthAtHead = e.playhead-o.Start, o.Clip.length()
+		canMerge = i+1 < count && o.end() == e.selectedClips()[i+1].Start && o.Clip.Source == e.selectedClips()[i+1].Clip.Source && o.Clip.Out == e.selectedClips()[i+1].Clip.In
+	}
+	cannotSplit := offset < minimumCut || lengthAtHead-offset < minimumCut
+	const size = 32
+	icon := func(id, label, name string, disabled bool, run func()) *ui.Element {
+		return compactIconButton(id, label, name, run).Width(size).Height(size).Variant(ui.Secondary).Disabled(disabled)
+	}
+	withHint := func(id, label string, control *ui.Element) *ui.Element {
+		return ui.Column(id+"-control", control, ui.Tooltip(id+"-hint", id, label)).Width(size).Height(size)
+	}
+	tool := func(id, label, name string, disabled bool, run func()) *ui.Element {
+		return withHint(id, label, icon(id, label, name, disabled, run))
+	}
+	trigger := icon("clip-tools/trigger", "片段工具", "ellipsis", e.busy || e.source || selected < 0, func() {
+		e.clipMenu = ui.ContextMenuState{Menu: ui.MenuState{Open: true}}
+	})
+	editMenu := ui.ContextMenu("clip-tools", trigger, &e.clipMenu, []ui.MenuItem{
 		{ID: "trim-start", Label: "将片头修剪到播放头", Disabled: offset <= 0 || lengthAtHead-offset < minimumCut, Action: func() { e.trim(true) }},
 		{ID: "trim-end", Label: "将片尾修剪到播放头", Disabled: offset < minimumCut || offset >= lengthAtHead, Action: func() { e.trim(false) }},
 		{ID: "duplicate", Label: "复制到片段后方", Action: e.duplicate},
-		{ID: "merge", Label: "与下一连续切片合并", Disabled: !e.canMergeNext(e.selection), Action: e.merge},
-	}).Width(84).Disabled(e.busy || e.source || e.selection < 0)
+		{ID: "merge", Label: "与下一连续切片合并", Disabled: !canMerge, Action: e.merge},
+	}).Width(size).Height(size)
+	clipCount := len(e.Clips)
+	for _, l := range e.Layers {
+		clipCount += len(l)
+	}
 	toolbar := ui.Row("timeline-toolbar", title("timeline-title", "时间线").Width(63),
-		action("ai-edit", "AI 粗剪", 74, e.busy || e.ffmpeg == "" || len(e.Media) == 0, e.openAI).Variant(ui.Outline),
-		action("undo", "撤销", 53, e.busy || len(e.undo) == 0, func() { e.history(&e.undo, &e.redo) }).Variant(ui.Secondary),
-		action("redo", "重做", 53, e.busy || len(e.redo) == 0, func() { e.history(&e.redo, &e.undo) }).Variant(ui.Secondary),
-		action("split", "分割", 54, e.busy || cannotSplit || e.source, e.split).Variant(ui.Secondary),
-		action("remove", "删除", 54, e.busy || e.selection < 0, e.remove).Variant(ui.Secondary),
-		action("previous-clip", "|◀", 39, e.busy || e.selection <= 0, func() { e.seek(e.start(e.selection - 1)) }).Label("选择上一片段").Variant(ui.Secondary),
-		action("next-clip", "▶|", 39, e.busy || len(e.Clips) == 0 || e.selection == len(e.Clips)-1, func() { e.seek(e.start(e.selection + 1)) }).Label("选择下一片段").Variant(ui.Secondary),
-		action("move-left", "←", 38, e.busy || e.selection <= 0, func() { e.move(-1) }).Label("片段前移").Variant(ui.Secondary),
-		action("move-right", "→", 38, e.busy || e.selection < 0 || e.selection == len(e.Clips)-1, func() { e.move(1) }).Label("片段后移").Variant(ui.Secondary),
-		editMenu, spacer("timeline-space"), label("clip-count", fmt.Sprintf("%d 个片段     %s", len(e.Clips), timecode(total))).Width(148),
+		tool("ai-edit", "AI 粗剪", "sparkles", e.busy || e.ffmpeg == "" || len(e.Media) == 0, e.openAI),
+		tool("add-layer", "添加图层", "plus", e.busy, e.addLayer),
+		tool("ai-history", "AI 剪辑记录", "history", e.busy, e.showEditHistory),
+		tool("undo", "撤销", "undo-2", e.busy || len(e.undo) == 0, func() { e.history(&e.undo, &e.redo) }),
+		tool("redo", "重做", "redo-2", e.busy || len(e.redo) == 0, func() { e.history(&e.redo, &e.undo) }),
+		tool("split", "分割", "scissors", e.busy || cannotSplit || e.source, e.split),
+		tool("remove", "删除", "trash-2", e.busy || (e.selection < 0 && e.overlaySelection == 0), e.remove),
+		tool("previous-clip", "选择上一片段", "skip-back", e.busy || selected <= 0, func() { e.selectAdjacent(-1) }),
+		tool("next-clip", "选择下一片段", "skip-forward", e.busy || selected+1 >= count, func() { e.selectAdjacent(1) }),
+		tool("move-left", "片段前移", "arrow-left", e.busy || selected <= 0, func() { e.move(-1) }),
+		tool("move-right", "片段后移", "arrow-right", e.busy || selected < 0 || selected+1 >= count, func() { e.move(1) }),
+		withHint("clip-tools/trigger", "片段工具", editMenu), spacer("timeline-space"), label("clip-count", fmt.Sprintf("%d 个片段     %s", clipCount, timecode(total))).Width(148),
 	).Height(32).Gap(5)
 	length := total
 	if length == 0 {
@@ -344,15 +401,24 @@ func (e *editor) timeline() *ui.Element {
 			}
 		}
 	}).Height(28)
-	track := ui.Canvas("track-clips", "主轨道片段", func(p *ui.Painter, r ui.Rect) {
+
+	drawHead := func(p *ui.Painter, r ui.Rect) {
+		if total <= 0 || e.source {
+			return
+		}
+		x := r.X + trackInset + max(0, r.W-2*trackInset)*float64(e.playhead)/float64(total)
+		p.Line(x, r.Y, x, r.Y+r.H, 2, mint)
+	}
+	track := ui.Canvas("track-clips", "图层 1", func(p *ui.Painter, r ui.Rect) {
 		defer e.filmstrip.prune()
+
 		p.Fill(r, inset, 6)
 		if total == 0 {
 			p.Text(r.X+14, r.Y+32, "点击素材上的加号添加到时间线", muted)
 			return
 		}
-		width := max(0, r.W-20)
-		x := r.X + 10
+		width := max(0, r.W-2*trackInset)
+		x := r.X + trackInset
 		for i, c := range e.Clips {
 			w := width * float64(c.length()) / float64(total)
 			box := ui.Rect{X: x, Y: r.Y + 7, W: max(0, w-2), H: r.H - 14}
@@ -368,24 +434,68 @@ func (e *editor) timeline() *ui.Element {
 			}
 			x += w
 		}
-		if !e.source {
-			x = r.X + 10 + width*float64(e.playhead)/float64(total)
-			p.Line(x, r.Y+2, x, r.Y+r.H-2, 2, mint)
-		}
-	}).Height(72).Grow(1)
+		drawHead(p, r)
+	}).Height(mainTrackHeight).Grow(1)
+	const headerWidth = 94
+	header := func(level int, name string) *ui.Element {
+		id := layerID(level)
+		return ui.Row(id+"-header", title(id+"-name", name).Grow(1), libraryIcon(id+"-delete", "删除"+name, "trash-2", e.busy || (len(e.Layers) == 0 && len(e.Clips) == 0), func() { e.deleteLayer(level) })).Width(headerWidth).Gap(2)
+	}
+	var rows []*ui.Element
+	for level := len(e.Layers); level > 0; level-- {
+		name := fmt.Sprintf("图层 %d", level+1-e.firstLevel())
+		clips := e.Layers[level-1]
+		layer := ui.Canvas(layerID(level), name, func(p *ui.Painter, r ui.Rect) {
 
+			p.Fill(r, inset, 6)
+			if len(clips) == 0 {
+				p.Text(r.X+trackInset, r.Y+23, "拖入素材", muted)
+			}
+			width := max(0, r.W-2*trackInset)
+			for idx, o := range clips {
+				x := r.X + trackInset + width*float64(o.Start)/float64(total)
+				box := ui.Rect{X: x, Y: r.Y + 2, W: max(1, width*float64(o.Clip.length())/float64(total)-2), H: r.H - 4}
+				p.Fill(box, clipFill, 4)
+				e.drawFilmstrip(p, box, e.Media[o.Clip.Source], o.Clip)
+				stroke := clipBorder
+				if e.selectedLevel == level && e.overlaySelection == idx+1 {
+					stroke = accent
+				}
+				p.Stroke(box, stroke, 4, 1)
+			}
+			if d := e.trackDrag; d != nil && d.target == level {
+				p.Stroke(r, accent, 5, 2)
+				x := r.X + trackInset + width*float64(d.dropAt)/float64(total)
+				p.Line(x, r.Y+2, x, r.Y+r.H-2, 2, mint)
+			}
+			drawHead(p, r)
+		}).Height(overlayTrackHeight).Grow(1)
+
+		if !e.busy {
+			layer.OnPointer(e.trackPointer(level))
+		}
+		rows = append(rows, ui.Row(layerID(level)+"-row", header(level, name), layer).Height(mainTrackHeight))
+	}
+	if total > 0 && !e.busy {
+		track.OnPointer(e.trackPointer(0))
+	}
+	if e.firstLevel() == 0 {
+		rows = append(rows, ui.Row("track-row", header(0, "图层 1"), track).Height(mainTrackHeight))
+	}
+	list := ui.ScrollArea("video-layers", &e.layerScroll, rows...).Gap(0).Height(float64(min(2, len(rows))) * mainTrackHeight)
+	drop := ui.Row("new-layer-drop", label("new-layer-hint", "拖到这里新建图层").Grow(1)).Height(20)
 	return panelBox("timeline", toolbar,
-		ui.Row("ruler-row", label("ruler-label", "播放位置").Width(65),
+		ui.Row("ruler-row", label("ruler-label", "播放位置").Width(headerWidth),
 			ui.Column("ruler-controls", ticks,
 				ui.Slider("playhead", "播放位置", e.playhead.Seconds(), 0, max(0.04, total.Seconds()), .01,
 					func(v float64) { e.seek(time.Duration(v * float64(time.Second))) }).Disabled(e.busy || total == 0).Height(24),
 			).Gap(0).Grow(1)).Height(53),
-		ui.Row("track-row", title("track-name", "主轨道").Width(65), track.Grow(1)).Height(72),
-	).Height(timelineHeight).Gap(8)
+		ui.Column("layer-stack", drop, list).Height(20+float64(min(2, len(rows)))*mainTrackHeight).Gap(0),
+	).Height(e.timelineHeight()).Gap(8)
 }
 
 func (e *editor) exportDialog() *ui.Element {
-	return ui.Dialog("export-dialog", "导出时间线", e.exportOpen, func() { e.exportOpen = false },
+	return appDialog("export-dialog", "导出时间线", e.exportOpen, func() { e.exportOpen = false },
 		label("export-settings", "工程画幅 "+e.canvasRatio().label+" · MP4 · H.264 / AAC · 30 fps"),
 		ui.Row("export-presets",
 			action("export-720p", "720p", 126, false, func() { e.export(export720p.forCanvas(e.canvasRatio())) }).Variant(ui.Secondary),
@@ -400,4 +510,11 @@ func (e *editor) exportDialog() *ui.Element {
 		label("export-audio-settings", "MP3 音频 · 192 kbps · 立体声"),
 		action("export-mp3", "导出 MP3", 126, false, func() { e.export(exportMP3) }).Variant(ui.Secondary),
 	)
+}
+
+func (e *editor) timelineHeight() float64 {
+	if len(e.Layers) > e.firstLevel() {
+		return timelineHeight + mainTrackHeight
+	}
+	return timelineHeight
 }

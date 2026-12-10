@@ -58,7 +58,7 @@ func TestVisibleAutoEdit(t *testing.T) {
 							t.Fatal("first cut not visible")
 						}
 						if stop {
-							e.endAutoEdit(e.autoEdit, "已停止")
+							e.endAutoEdit(e.autoEdit, "已停止并还原", "已停止")
 						}
 					case strings.HasPrefix(e.status, "写入时间线 2/2"):
 						second = true
@@ -83,11 +83,11 @@ func TestVisibleAutoEdit(t *testing.T) {
 				case <-ctx.Done():
 					t.Fatal(ctx.Err())
 				}
-				if e.dirty || len(e.undo) != 0 || !e.source || !slices.Equal(e.Clips, original) {
+				if !e.dirty || len(e.EditRecords) != 1 || e.EditRecords[0].Status != "已停止并还原" || len(e.undo) != 0 || !e.source || !slices.Equal(e.Clips, original) {
 					t.Fatal("stop did not restore original state")
 				}
 			} else {
-				if !second || !e.playing || len(e.undo) != 1 {
+				if len(e.EditRecords) != 1 || len(e.EditRecords[0].Clips) != 2 || e.EditRecords[0].Status != "已完成" || !second || !e.playing || len(e.undo) != 1 {
 					t.Fatal("edit was not committed and previewed")
 				}
 				e.history(&e.undo, &e.redo)

@@ -50,10 +50,13 @@ func (p project) canvasRatio() aspectRatio {
 }
 
 type project struct {
-	CanvasRatio string
-	Captions    captionTrack
-	Media       []media
-	Clips       []clip
+	PositionedBase bool
+	Layers         []videoLayer
+	EditRecords    []editRecord
+	CanvasRatio    string
+	Captions       captionTrack
+	Media          []media
+	Clips          []clip
 }
 
 func (p project) duration() time.Duration {
@@ -61,13 +64,18 @@ func (p project) duration() time.Duration {
 	for _, c := range p.Clips {
 		total += c.length()
 	}
+	for _, l := range p.Layers {
+		if n := len(l); n > 0 {
+			total = max(total, l[n-1].end())
+		}
+	}
 	return total
 }
 
 func (p project) clipAt(at time.Duration) (int, time.Duration) {
 	at = max(0, at)
 	for i, c := range p.Clips {
-		if at < c.length() || i == len(p.Clips)-1 {
+		if at < c.length() || (i == len(p.Clips)-1 && at == c.length() && p.start(len(p.Clips)) == p.duration()) {
 			return i, min(at, c.length())
 		}
 		at -= c.length()
