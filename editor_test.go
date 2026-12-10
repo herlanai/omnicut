@@ -661,11 +661,11 @@ func TestWorkbenchDividerDrags(t *testing.T) {
 		}
 		return r
 	}
-	drag := func(id string, dx float64) {
+	drag := func(id string, dx, dy float64) {
 		t.Helper()
 		r := bounds(id + "/divider")
 		x, y := r.X+r.W/2, r.Y+r.H/2
-		for _, ev := range []ui.PointerEvent{{Kind: "down", X: x, Y: y}, {Kind: "move", X: x + dx, Y: y}, {Kind: "up", X: x + dx, Y: y}} {
+		for _, ev := range []ui.PointerEvent{{Kind: "down", X: x, Y: y}, {Kind: "move", X: x + dx, Y: y + dy}, {Kind: "up", X: x + dx, Y: y + dy}} {
 			if err := s.Pointer(ev); err != nil {
 				t.Fatal(err)
 			}
@@ -703,24 +703,43 @@ func TestWorkbenchDividerDrags(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkGrips("")
+	e.Layers = make([]videoLayer, 5)
+	mount()
+	before := bounds("video-layers")
+	previewHeight := bounds("preview").H
+	drag("timeline-split", 0, -100)
+	expanded := bounds("video-layers")
+	fourth := bounds(layerID(2))
+	if expanded.H != before.H+100 || bounds("preview").H != previewHeight-100 || fourth.Y+fourth.H > expanded.Y+expanded.H {
+		t.Fatal("expanding the timeline should expose four full tracks", expanded, fourth)
+	}
+	drag("timeline-split", 0, 1000)
+	if bounds("video-layers").H != mainTrackHeight {
+		t.Fatal("collapsed timeline must keep one visible track")
+	}
+	drag("timeline-split", 0, -1000)
+	if bounds("preview").H < 220 {
+		t.Fatal("expanded timeline covered preview controls")
+	}
+
 	left, right := bounds("library").W, bounds("inspector").W
-	drag("library-split", 42)
+	drag("library-split", 42, 0)
 	if bounds("library").W != left+42 || bounds("inspector").W != right {
 		t.Fatal("left drag changed the wrong pane")
 	}
-	drag("inspector-split", -36)
+	drag("inspector-split", -36, 0)
 	if bounds("library").W != left+42 || bounds("inspector").W != right+36 {
 		t.Fatal("right drag changed the wrong pane")
 	}
 	e.libraryCollapsed = true
 	mount()
-	drag("inspector-split", 12)
+	drag("inspector-split", 12, 0)
 	e.libraryCollapsed = false
 	mount()
 	if bounds("library").W != left+42 || bounds("inspector").W != right+24 {
 		t.Fatal("collapse lost sidebar widths")
 	}
-	drag("library-split", 2000)
+	drag("library-split", 2000, 0)
 	if bounds("preview").W < 384 || bounds("inspector").W != right+24 {
 		t.Fatal("sidebar drag squeezed adjacent panes")
 	}

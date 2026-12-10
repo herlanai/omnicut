@@ -61,6 +61,7 @@ type editor struct {
 	librarySurface               *ui.Surface
 	libraryScroll                ui.ScrollState
 	viewportHeight               float64
+	preferredTimelineHeight      float64
 	exportOpen                   bool
 	aiOpen                       bool
 	aiPrompt                     *ui.TextBuffer

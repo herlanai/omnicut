@@ -92,7 +92,18 @@ func (e *editor) view() *ui.Element {
 	if height == 0 {
 		height = initialHeight
 	}
-	workbenchHeight := height - 2*workspacePadding - 3*workspaceGap - headerHeight - e.timelineHeight() - statusHeight
+	available := height - 2*workspacePadding - 3*workspaceGap - headerHeight - statusHeight
+	const minWorkbenchHeight = 220
+	maxTimeline := max(float64(timelineHeight), available-minWorkbenchHeight)
+	preferred := e.preferredTimelineHeight
+	if preferred == 0 {
+		preferred = timelineHeight
+		if len(e.Layers) > e.firstLevel() {
+			preferred += mainTrackHeight
+		}
+	}
+	timelineSize := min(maxTimeline, max(float64(timelineHeight), preferred))
+	workbenchHeight := available - timelineSize
 	name := e.name()
 	if e.dirty {
 		name += " •"
@@ -118,12 +129,13 @@ func (e *editor) view() *ui.Element {
 		ui.Row("title-bar-inset").Height((headerHeight-headerControlHeight)/2),
 		header,
 	).Height(headerHeight).Gap(0)
-	workbench := e.workbench(workbenchHeight)
+	split := e.divider("timeline-split/divider", "调整时间线高度", 0, true, &e.preferredTimelineHeight, timelineSize, timelineHeight, maxTimeline, -1)
+	editingArea := ui.Column("editing-area", e.workbench(workbenchHeight), split, e.timeline(timelineSize)).Gap(0).Height(available + workspaceGap)
 	status := ui.Row("status-bar",
 		label("status", shortName(e.status, 105)).Grow(1),
 		label("status-format", "MP4 视频 / MP3 音频").Width(143),
 	).Height(statusHeight)
-	root := ui.Column("workspace", titleBar, workbench, e.timeline(), status, e.exportDialog(), e.aiDialog(), e.editHistoryDialog(), e.settingsDialog(), e.captionsDialog(), e.recordingDialog()).Padding(workspacePadding).Gap(workspaceGap)
+	root := ui.Column("workspace", titleBar, editingArea, status, e.exportDialog(), e.aiDialog(), e.editHistoryDialog(), e.settingsDialog(), e.captionsDialog(), e.recordingDialog()).Padding(workspacePadding).Gap(workspaceGap)
 	return backgroundOf(root, background, 0)
 }
 
@@ -334,7 +346,7 @@ func details(id, name, value string) *ui.Element {
 	return ui.Column(id, label(id+"-label", name), ui.Text(id+"-value", shortName(value, 48)).Wrap(true).FontSize(12)).Gap(4)
 }
 
-func (e *editor) timeline() *ui.Element {
+func (e *editor) timeline(height float64) *ui.Element {
 	total := e.duration()
 	index, offset := e.clipAt(e.playhead)
 	selected, count := e.selection, len(e.Clips)
@@ -482,7 +494,8 @@ func (e *editor) timeline() *ui.Element {
 	if e.firstLevel() == 0 {
 		rows = append(rows, ui.Row("track-row", header(0, "图层 1"), track).Height(mainTrackHeight))
 	}
-	list := ui.ScrollArea("video-layers", &e.layerScroll, rows...).Gap(0).Height(float64(min(2, len(rows))) * mainTrackHeight)
+	trackSpace := height - timelineHeight + mainTrackHeight
+	list := ui.ScrollArea("video-layers", &e.layerScroll, rows...).Gap(0).Height(trackSpace)
 	drop := ui.Row("new-layer-drop", label("new-layer-hint", "拖到这里新建图层").Grow(1)).Height(20)
 	return panelBox("timeline", toolbar,
 		ui.Row("ruler-row", label("ruler-label", "播放位置").Width(headerWidth),
@@ -490,8 +503,8 @@ func (e *editor) timeline() *ui.Element {
 				ui.Slider("playhead", "播放位置", e.playhead.Seconds(), 0, max(0.04, total.Seconds()), .01,
 					func(v float64) { e.seek(time.Duration(v * float64(time.Second))) }).Disabled(e.busy || total == 0).Height(24),
 			).Gap(0).Grow(1)).Height(53),
-		ui.Column("layer-stack", drop, list).Height(20+float64(min(2, len(rows)))*mainTrackHeight).Gap(0),
-	).Height(e.timelineHeight()).Gap(8)
+		ui.Column("layer-stack", drop, list).Height(20+trackSpace).Gap(0),
+	).Height(height).Gap(8)
 }
 
 func (e *editor) exportDialog() *ui.Element {
@@ -510,11 +523,4 @@ func (e *editor) exportDialog() *ui.Element {
 		label("export-audio-settings", "MP3 音频 · 192 kbps · 立体声"),
 		action("export-mp3", "导出 MP3", 126, false, func() { e.export(exportMP3) }).Variant(ui.Secondary),
 	)
-}
-
-func (e *editor) timelineHeight() float64 {
-	if len(e.Layers) > e.firstLevel() {
-		return timelineHeight + mainTrackHeight
-	}
-	return timelineHeight
 }

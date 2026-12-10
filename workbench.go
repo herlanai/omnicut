@@ -3,8 +3,8 @@ package main
 import ui "github.com/herlanai/omnigo/omniui/baseui"
 
 type dividerDrag struct {
-	id         string
-	x, initial float64
+	id              string
+	origin, initial float64
 }
 
 func (e *editor) workbench(height float64) *ui.Element {
@@ -25,26 +25,39 @@ func (e *editor) workbench(height float64) *ui.Element {
 	}
 	right := max(minInspector, min(e.inspectorWidth, space-left))
 	if !e.libraryCollapsed {
-		panes = append(panes, e.library().Width(left).Height(height), e.divider("library-split/divider", "调整素材区宽度", height, &e.libraryWidth, left, minLibrary, space-right, 1))
+		panes = append(panes, e.library().Width(left).Height(height), e.divider("library-split/divider", "调整素材区宽度", height, false, &e.libraryWidth, left, minLibrary, space-right, 1))
 	}
-	panes = append(panes, e.preview().Grow(1).Height(height), e.divider("inspector-split/divider", "调整属性区宽度", height, &e.inspectorWidth, right, minInspector, space-left, -1), e.inspector().Width(right).Height(height))
+	panes = append(panes, e.preview().Grow(1).Height(height), e.divider("inspector-split/divider", "调整属性区宽度", height, false, &e.inspectorWidth, right, minInspector, space-left, -1), e.inspector().Width(right).Height(height))
 	return ui.Row("workbench", panes...).Height(height).Gap(0)
 }
 
-func (e *editor) divider(id, label string, height float64, width *float64, current, low, high, direction float64) *ui.Element {
-	set := func(v float64) { *width = max(low, min(high, v)) }
-	return ui.Canvas(id, label, nil).Width(workspaceGap).Height(height).Role("separator").Cursor("resize-ew").
-		WithSurfacePainter(func(p *ui.Painter, s ui.SurfaceAppearance) bool {
-			if s.Hovered || (e.dividerDrag != nil && e.dividerDrag.id == id) {
-				r := s.Bounds
-				p.Fill(ui.Rect{X: r.X + (r.W-2)/2, Y: r.Y + (r.H-28)/2, W: 2, H: 28}, accent, 1)
+func (e *editor) divider(id, label string, length float64, verticalMotion bool, size *float64, current, low, high, direction float64) *ui.Element {
+	set := func(v float64) { *size = max(low, min(high, v)) }
+	element := ui.Canvas(id, label, nil).Role("separator")
+	before, after := "Left", "Right"
+	coordinate := func(ev ui.PointerEvent) float64 { return ev.X }
+	if verticalMotion {
+		element.Height(workspaceGap).Cursor("resize-ns")
+		before, after = "Up", "Down"
+		coordinate = func(ev ui.PointerEvent) float64 { return ev.Y }
+	} else {
+		element.Width(workspaceGap).Height(length).Cursor("resize-ew")
+	}
+	return element.WithSurfacePainter(func(p *ui.Painter, s ui.SurfaceAppearance) bool {
+		if s.Hovered || (e.dividerDrag != nil && e.dividerDrag.id == id) {
+			r := s.Bounds
+			w, h := 2.0, 28.0
+			if verticalMotion {
+				w, h = h, w
 			}
-			return true
-		}, false).
+			p.Fill(ui.Rect{X: r.X + (r.W-w)/2, Y: r.Y + (r.H-h)/2, W: w, H: h}, accent, 1)
+		}
+		return true
+	}, false).
 		OnPointer(func(ev ui.PointerEvent, _ ui.Rect) {
 			switch ev.Kind {
 			case "down":
-				e.dividerDrag = &dividerDrag{id, ev.X, current}
+				e.dividerDrag = &dividerDrag{id, coordinate(ev), current}
 			case "move", "up", "cancel":
 				d := e.dividerDrag
 				if d == nil || d.id != id {
@@ -53,7 +66,7 @@ func (e *editor) divider(id, label string, height float64, width *float64, curre
 				if ev.Kind == "cancel" {
 					set(d.initial)
 				} else {
-					set(d.initial + direction*(ev.X-d.x))
+					set(d.initial + direction*(coordinate(ev)-d.origin))
 				}
 				if ev.Kind != "move" {
 					e.dividerDrag = nil
@@ -64,9 +77,9 @@ func (e *editor) divider(id, label string, height float64, width *float64, curre
 			return false
 		}
 		switch ev.Key {
-		case "Left":
+		case before:
 			set(current - 16*direction)
-		case "Right":
+		case after:
 			set(current + 16*direction)
 		case "Home":
 			if direction > 0 {
