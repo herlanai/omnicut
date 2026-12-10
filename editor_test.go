@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -24,6 +26,7 @@ func TestEditThroughNativeControls(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer surface.Close()
+	e.librarySurface = surface
 	mount := func() {
 		t.Helper()
 		if err := surface.Mount(e.view()); err != nil {
@@ -44,8 +47,37 @@ func TestEditThroughNativeControls(t *testing.T) {
 		}
 	}
 	mount()
+	click("preview-ratio/trigger")
+	click("preview-ratio/item/3:4")
+	if !e.dirty || e.canvasRatio().label != "3:4" {
+		t.Fatal("canvas selection was not applied")
+	}
+	// A landscape source in the portrait canvas leaves black space above it.
+	poster := image.NewRGBA(image.Rect(0, 0, 160, 90))
+	draw.Draw(poster, poster.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	e.frame = poster
+	mount()
+	previewFrame, err := surface.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen, _ := surface.Bounds("monitor")
+	x, y := int(screen.X+screen.W/2), int(screen.Y+screen.H/2)
+	if previewFrame.RGBAAt(x, y) != (color.RGBA{255, 255, 255, 255}) || previewFrame.RGBAAt(x, int(screen.Y+16)) != (color.RGBA{0, 0, 0, 255}) {
+		t.Fatal("preview did not fit a wide source inside the portrait canvas")
+	}
+	e.frame = nil
+	canvasPath := filepath.Join(t.TempDir(), "canvas.omnicut")
+	canvasProject := project{CanvasRatio: e.CanvasRatio}
+	if err := canvasProject.save(canvasPath); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := loadProject(context.Background(), "", canvasPath)
+	if err != nil || reopened.CanvasRatio != "3:4" {
+		t.Fatalf("canvas did not survive reopening: %q, %v", reopened.CanvasRatio, err)
+	}
 	bar, _ := surface.Bounds("title-bar")
-	for _, id := range []string{"brand-mark", "wordmark", "project-name", "open-project", "save-project", "export"} {
+	for _, id := range []string{"toggle-library", "project-name", "open-project", "save-project", "export"} {
 		bounds, ok := surface.Bounds(id)
 		if !ok || bounds.Y+bounds.H/2 != bar.Y+bar.H/2 {
 			t.Errorf("%s is not centered in the title bar: %+v, bar %+v", id, bounds, bar)
@@ -58,13 +90,146 @@ func TestEditThroughNativeControls(t *testing.T) {
 	if preview.H != library.H || preview.H != inspector.H || monitor.H < 200 {
 		t.Fatalf("workspace panels: preview %+v library %+v inspector %+v monitor %+v", preview, library, inspector, monitor)
 	}
-	click("add-clip")
+	click("toggle-library")
+	if _, ok := surface.Bounds("library"); ok {
+		t.Fatal("collapsed library still present")
+	}
+	expandedPreview, _ := surface.Bounds("preview")
+	if expandedPreview.W < preview.W+library.W {
+		t.Fatal("preview did not reclaim library width")
+	}
+	click("toggle-library")
+	restoredLibrary, ok := surface.Bounds("library")
+	if !ok || restoredLibrary != library {
+		t.Fatal("library layout was not restored")
+	}
+	importIcon, _ := surface.Bounds("import")
+	recordIcon, _ := surface.Bounds("record-screen")
+	count, _ := surface.Bounds("media-count")
+	if importIcon.W != 28 || recordIcon.W != 28 || importIcon.Y != recordIcon.Y || importIcon.X+importIcon.W > recordIcon.X || recordIcon.X+recordIcon.W > count.X || count.Y+count.H/2 != recordIcon.Y+recordIcon.H/2 {
+		t.Fatalf("library header layout: import %+v, record %+v, count %+v", importIcon, recordIcon, count)
+	}
+	click("record-screen")
+	click("record-camera")
+	for _, shape := range []string{"circle", "rounded", "square", "rectangle"} {
+		click("camera-shape/" + shape)
+		if e.recordOptions.shape != shape {
+			t.Fatalf("selected %s, got %s", shape, e.recordOptions.shape)
+		}
+	}
+	click("record-mic")
+	if !e.recordOptions.camera || !e.recordOptions.microphone {
+		t.Fatal("recording options were not selected")
+	}
+	click("record-dialog/close")
+	click("open-settings")
+	click("settings-menu/recording")
+	click("settings-camera-shape/circle")
+	if e.form.cameraShape != "circle" {
+		t.Fatal("camera shape setting did not change")
+	}
+	click("record-click-zoom")
+	if !e.form.clickZoom || e.form.mouseRay || e.config.ClickZoom {
+		t.Fatal("click zoom should be an independent draft setting")
+	}
+	click("record-mouse-ray")
+	if !e.form.mouseRay || e.config.MouseRay {
+		t.Fatal("switch should only update the settings draft")
+	}
+	click("settings-menu/ai")
+	menu, menuOK := surface.Bounds("settings-menu/ai")
+	section, ok := surface.Bounds("settings-ai-section")
+	if !menuOK || !ok || menu.X+menu.W > section.X || e.form.section != "ai" {
+		t.Fatal("expected AI settings to the right of the selected sidebar item")
+	}
+	for _, id := range []string{"pi", "dsh-go", "codebuddy"} {
+		click("backend-" + id)
+		if e.form == nil || e.form.selected != id {
+			t.Fatalf("cannot select %s", id)
+		}
+	}
+	click("settings-cancel")
+	prefs := t.TempDir()
+	t.Setenv("HOME", prefs)
+	t.Setenv("XDG_CONFIG_HOME", prefs)
+	t.Setenv("AppData", prefs)
+	click("open-settings")
+	click("settings-menu/recording")
+	click("settings-camera-shape/circle")
+	click("settings-save")
+	restored, err := loadAISettings()
+	if err != nil || restored.CameraShape != "circle" {
+		t.Fatalf("saved camera shape = %q, err = %v", restored.CameraShape, err)
+	}
+	e.config = restored
+	click("record-screen")
+	if e.recordOptions.shape != "circle" {
+		t.Fatal("recording did not use saved circle")
+	}
+	click("record-dialog/close")
+	mediaCard, ok := surface.Bounds("media-0")
+	if !ok {
+		t.Fatal("missing media card")
+	}
+	if err := surface.Pointer(ui.PointerEvent{Kind: "move", X: mediaCard.X + 20, Y: mediaCard.Y + 20}); err != nil {
+		t.Fatal(err)
+	}
+	mount()
+	click("media-0-add")
 	if len(e.Clips) != 1 || e.selection != 0 {
 		t.Fatalf("add clip: %+v", e.Clips)
 	}
+	useClipTool := func(tool string) {
+		click("clip-tools/trigger")
+		click("clip-tools/item/" + tool)
+	}
+	e.seek(time.Second)
+	mount()
+	useClipTool("trim-start")
+	if e.Clips[0].In != time.Second {
+		t.Fatal("trim start did not update the source range")
+	}
+	click("undo")
+	e.seek(time.Second)
+	mount()
+	useClipTool("trim-end")
+	if e.Clips[0].Out != time.Second {
+		t.Fatal("trim end did not update the source range")
+	}
+	useClipTool("duplicate")
+	if len(e.Clips) != 2 || e.Clips[0] != e.Clips[1] {
+		t.Fatal("duplicate did not preserve the trimmed range")
+	}
+	click("undo")
+	click("undo")
+	e.seek(time.Second)
+	mount()
+	click("split")
+	e.seek(0)
+	mount()
+	useClipTool("merge")
+	if len(e.Clips) != 1 || e.Clips[0].Out != 3*time.Second {
+		t.Fatal("merge did not restore the original range")
+	}
+	click("open-captions")
+	click("caption-target/trigger")
+	click("caption-target/option/zh")
+	click("caption-voice")
+	if e.captionForm.target.Value != "zh" || !e.captionForm.dub {
+		t.Fatal("subtitle language or dubbing selection failed")
+	}
+	click("captions/close")
 	click("export")
 	if _, ok := surface.Bounds("export-1080p"); !e.exportOpen || !ok {
 		t.Fatal("the export dialog did not expose 1080p")
+	}
+	if _, ok := surface.Bounds("export-mp3"); !ok {
+		t.Fatal("missing MP3 export option")
+	}
+	for _, id := range []string{"export-4k", "export-portrait", "export-square"} {
+		if bounds, ok := surface.Bounds(id); !ok || bounds.X+bounds.W > 980 || bounds.Y+bounds.H > 650 {
+			t.Fatalf("export choice %s outside viewport: %+v", id, bounds)
+		}
 	}
 	click("export-dialog/close")
 	click("ai-edit")
@@ -172,5 +337,199 @@ func TestMixedMediaExport(t *testing.T) {
 	r, g, b, _ := last.At(last.Bounds().Dx()/2, last.Bounds().Dy()/2).RGBA()
 	if b <= r || r <= g {
 		t.Fatal("the still image is missing from the exported video")
+	}
+	for _, preset := range []exportPreset{export4K, exportPortrait, exportSquare, export1080p.forCanvas((project{CanvasRatio: "3:4"}).canvasRatio())} {
+		t.Run(preset.name, func(t *testing.T) {
+			short := project{Media: []media{picture}, Clips: []clip{{Out: 200 * time.Millisecond}}}
+			path := filepath.Join(dir, preset.name+".mp4")
+			if err := encode(ctx, ffmpeg, path, short, preset); err != nil {
+				t.Fatal(err)
+			}
+			got, err := inspect(ctx, ffmpeg, path)
+			if err != nil || got.Width != preset.width || got.Height != preset.height || !got.Audio {
+				t.Fatalf("exported %dx%d, audio=%v, err=%v", got.Width, got.Height, got.Audio, err)
+			}
+		})
+	}
+	mp3 := filepath.Join(dir, "result.mp3")
+	if err := encode(ctx, ffmpeg, mp3, p, exportMP3); err != nil {
+		t.Fatal(err)
+	}
+	// Decode as raw mono PCM: one second of tone followed by one second of silence.
+	pcm, err := exec.CommandContext(ctx, ffmpeg, "-v", "error", "-f", "mp3", "-i", mp3, "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:1").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pcm) != 2*48000*2 {
+		t.Fatalf("decoded %d bytes; expected two seconds", len(pcm))
+	}
+	if len(bytes.Trim(pcm[24000:72000], "\x00")) == 0 || len(bytes.Trim(pcm[120000:168000], "\x00")) != 0 {
+		t.Fatal("MP3 tone and silence do not match the timeline")
+	}
+
+}
+
+func TestImportBatchContinuesAfterFailure(t *testing.T) {
+	path, err := filepath.Abs("assets/icon.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &editor{ctx: context.Background(), asset: -1, selection: -1}
+	var pending func() func()
+	e.env.RunTask = func(work func() func()) { pending = work }
+	b := newImportBatch(nil, []string{filepath.Join(t.TempDir(), "missing.mov"), path, path})
+	e.importNext(&b)
+	for e.busy {
+		pending()()
+	}
+	if b.failed != 1 || b.added != 1 || b.duplicates != 1 || !e.source || e.frame == nil {
+		t.Fatalf("batch %+v, status %s", b, e.status)
+	}
+	// Play the imported asset before any clip is added.
+	e.togglePlayback()
+	if !e.playing {
+		t.Fatal("source playback did not start")
+	}
+	pending()()
+	if e.sourcePosition <= 0 || e.playhead != 0 || len(e.Clips) != 0 {
+		t.Fatal("source preview moved timeline")
+	}
+	e.restartPreview()
+	if e.playing || e.sourcePosition != 0 || !e.source {
+		t.Fatal("failed to rewind source monitor")
+	}
+}
+
+func TestLibraryRendersMediaPosters(t *testing.T) {
+	e := &editor{asset: 0, selection: -1, viewportHeight: 750}
+	for i, c := range []color.RGBA{{R: 210, A: 255}, {B: 210, A: 255}, {G: 210, A: 255}} {
+		poster := image.NewRGBA(image.Rect(0, 0, 80, 45))
+		draw.Draw(poster, poster.Bounds(), image.NewUniform(c), image.Point{}, draw.Src)
+		e.Media = append(e.Media, media{Path: "sample", Duration: time.Second, Still: i == 1, Poster: poster})
+	}
+	surface, err := ui.NewSurface(1220, 750, editorTheme())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer surface.Close()
+	e.librarySurface = surface
+	if err = surface.Mount(e.view()); err != nil {
+		t.Fatal(err)
+	}
+	frame, err := surface.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := surface.Bounds("media-0")
+	second, _ := surface.Bounds("media-1")
+	if first.Y != second.Y || first.X+first.W > second.X || first.W != second.W || first.W < 140 {
+		t.Fatalf("media cards must fill two columns: %+v, %+v", first, second)
+	}
+	third, _ := surface.Bounds("media-2")
+	if third.X != first.X || third.Y < first.Y+first.H || third.W != first.W {
+		t.Fatalf("last card must start a new row: %+v, %+v", first, third)
+	}
+	if _, ok := surface.Bounds("media-1-add"); ok {
+		t.Fatal("add action visible before hover")
+	}
+	if err := surface.Pointer(ui.PointerEvent{Kind: "move", X: second.X + 8, Y: second.Y + 8}); err != nil {
+		t.Fatal(err)
+	}
+	if err := surface.Mount(e.view()); err != nil {
+		t.Fatal(err)
+	}
+	plus, ok := surface.Bounds("media-1-add")
+	if !ok || len(e.Clips) != 0 || e.asset != 0 {
+		t.Fatal("hover should reveal the action without selecting or adding")
+	}
+	if plus.X+plus.W != second.X+second.W-8 || plus.Y+plus.H != second.Y+83 {
+		t.Fatalf("plus outside thumbnail corner: %+v, card %+v", plus, second)
+	}
+	for _, kind := range []string{"move", "down", "up"} {
+		if err := surface.Pointer(ui.PointerEvent{Kind: kind, X: plus.X + plus.W/2, Y: plus.Y + plus.H/2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(e.Clips) != 1 || e.Clips[0].Source != 1 {
+		t.Fatal("plus did not append the hovered asset")
+	}
+	for i, id := range []string{"media-0", "media-1"} {
+		r, ok := surface.Bounds(id)
+		if !ok {
+			t.Fatal(id)
+		}
+		x, y := r.X+r.W/2, r.Y+r.H/3
+		want := e.Media[i].Poster.At(0, 0)
+		if got := frame.At(int(x), int(y)); got != want {
+			t.Fatalf("%s preview pixel %v, want %v", id, got, want)
+		}
+		for _, kind := range []string{"down", "up"} {
+			if err := surface.Pointer(ui.PointerEvent{Kind: kind, X: x, Y: y}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !e.source || e.asset != i {
+			t.Fatalf("clicking %s did not select its source", id)
+		}
+	}
+}
+
+func TestTimelineFilmstripShowsTrimmedSourceRange(t *testing.T) {
+	ff := findFFmpeg()
+	if ff == "" {
+		t.Skip("FFmpeg unavailable")
+	}
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	err := runFFmpeg(ctx, ff, dir, "-f", "lavfi", "-i", "color=red:s=160x90:d=1[r];color=green:s=160x90:d=1[g];color=blue:s=160x90:d=1[b];[r][g][b]concat=n=3:v=1:a=0", "-c:v", "libx264", "colors.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := inspect(ctx, ff, filepath.Join(dir, "colors.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := editor{ctx: ctx, ffmpeg: ff, asset: -1, selection: 0, viewportHeight: 750}
+	e.Media = []media{m}
+	e.Clips = []clip{{Source: 0, In: time.Second, Out: 3 * time.Second}}
+	var work func() func()
+	e.env.RunTask = func(f func() func()) { work = f }
+	s, err := ui.NewSurface(1220, 750, editorTheme())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	paint := func() image.Image {
+		t.Helper()
+		if err := s.Mount(e.view()); err != nil {
+			t.Fatal(err)
+		}
+		frame, err := s.Render()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return frame
+	}
+	paint()
+	if work == nil {
+		t.Fatal("missing filmstrip job")
+	}
+	work()()
+	work = nil
+	frame := paint()
+	if work != nil {
+		t.Fatal("filmstrip was decoded again on repaint")
+	}
+	track, _ := s.Bounds("track-clips")
+	y := int(track.Y + 24)
+	for _, tc := range []struct {
+		x     float64
+		green bool
+	}{{.21, true}, {.81, false}} {
+		r, g, b, _ := frame.At(int(track.X+track.W*tc.x), y).RGBA()
+		if tc.green && (g <= r || g <= b) || !tc.green && (b <= r || b <= g) {
+			t.Fatalf("wrong frame at %.2f: %d %d %d", tc.x, r, g, b)
+		}
 	}
 }

@@ -25,7 +25,14 @@ var (
 )
 
 func findFFmpeg() string {
-	for _, path := range []string{os.Getenv("OMNICUT_FFMPEG"), "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "ffmpeg"} {
+	paths := []string{os.Getenv("OMNICUT_FFMPEG")}
+	if executable, err := os.Executable(); err == nil {
+		dir := filepath.Dir(executable)
+		if filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {
+			paths = append(paths, filepath.Join(dir, "..", "Helpers", "ffmpeg"))
+		}
+	}
+	for _, path := range append(paths, "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "ffmpeg") {
 		if binary, err := exec.LookPath(path); err == nil {
 			return binary
 		}
@@ -75,14 +82,27 @@ func inspect(ctx context.Context, ffmpeg, path string) (media, error) {
 		return m, nil
 	}
 	if ffmpeg == "" {
-		return m, errors.New("视频导入需要 FFmpeg")
+		return m, errors.New("未找到 FFmpeg，请使用内置 FFmpeg 的安装包，或设置 OMNICUT_FFMPEG")
 	}
-	// FFmpeg reports stream metadata when invoked without an output.
-	cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-hide_banner", "-i", path)
-	cmd.Env = append(os.Environ(), "AV_LOG_FORCE_NOCOLOR=1")
-	output, _ := cmd.CombinedOutput()
-	duration := durationPattern.FindStringSubmatch(string(output))
-	size := dimensionsPattern.FindStringSubmatch(string(output))
+	// Read input metadata and decode the poster in one process.
+	cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-hide_banner", "-nostats", "-i", path,
+		"-map", "0:V:0", "-an", "-sn", "-vf", "scale=640:360:force_original_aspect_ratio=decrease",
+		"-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1")
+	var diagnostics bytes.Buffer
+	cmd.Stderr = &diagnostics
+	data, err := cmd.Output()
+	if ctx.Err() != nil {
+		return m, ctx.Err()
+	}
+	if err != nil {
+		if strings.Contains(diagnostics.String(), "matches no streams") {
+			return m, errors.New("文件中没有视频轨道")
+		}
+		return m, fmt.Errorf("无法解码视频首帧，请检查文件是否完整：%w", err)
+	}
+	input, _, _ := strings.Cut(diagnostics.String(), "Stream mapping:")
+	duration := durationPattern.FindStringSubmatch(input)
+	size := dimensionsPattern.FindStringSubmatch(input)
 	if duration == nil || size == nil {
 		return m, errors.New("无法读取视频时长或画面尺寸")
 	}
@@ -95,17 +115,24 @@ func inspect(ctx context.Context, ffmpeg, path string) (media, error) {
 	}
 	m.Width, _ = strconv.Atoi(size[1])
 	m.Height, _ = strconv.Atoi(size[2])
-	m.Audio = bytes.Contains(output, []byte("Audio:"))
-	poster, err := videoFrame(ctx, ffmpeg, path, 0)
+	m.Audio = strings.Contains(input, "Audio:")
+	poster, _, err := image.Decode(bytes.NewReader(data))
 	m.Poster = poster
-	return m, err
+	if err != nil {
+		return m, fmt.Errorf("无法读取视频缩略图：%w", err)
+	}
+	return m, nil
 }
 
 func seconds(value time.Duration) string { return strconv.FormatFloat(value.Seconds(), 'f', 6, 64) }
 
 func videoFrame(ctx context.Context, ffmpeg, path string, at time.Duration) (image.Image, error) {
+	return scaledVideoFrame(ctx, ffmpeg, path, at, "640:360")
+}
+
+func scaledVideoFrame(ctx context.Context, ffmpeg, path string, at time.Duration, size string) (image.Image, error) {
 	cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-v", "error", "-ss", seconds(at),
-		"-i", path, "-an", "-sn", "-vf", "scale=640:360:force_original_aspect_ratio=decrease",
+		"-i", path, "-map", "0:V:0", "-an", "-sn", "-vf", "scale="+size+":force_original_aspect_ratio=decrease",
 		"-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1")
 	data, err := cmd.Output()
 	if err != nil {
@@ -116,14 +143,26 @@ func videoFrame(ctx context.Context, ffmpeg, path string, at time.Duration) (ima
 }
 
 type exportPreset struct {
-	name          string
-	width, height int
+	name, extension string
+	width, height   int
 }
 
 var (
-	export1080p = exportPreset{"1080p", 1920, 1080}
-	export720p  = exportPreset{"720p", 1280, 720}
+	exportMP3      = exportPreset{name: "MP3 音频", extension: "mp3"}
+	export4K       = exportPreset{"MP4 4K", "mp4", 3840, 2160}
+	exportPortrait = exportPreset{"MP4 竖屏", "mp4", 1080, 1920}
+	exportSquare   = exportPreset{"MP4 方形", "mp4", 1080, 1080}
+	export1080p    = exportPreset{"MP4 1080p", "mp4", 1920, 1080}
+	export720p     = exportPreset{"MP4 720p", "mp4", 1280, 720}
 )
+
+// Resolution presets specify the short edge, including for portrait canvases.
+func (p exportPreset) forCanvas(r aspectRatio) exportPreset {
+	short := min(p.width, p.height)
+	unit := short / min(r.width, r.height)
+	p.width, p.height = unit*r.width, unit*r.height
+	return p
+}
 
 func (p exportPreset) videoFilter() string {
 	return fmt.Sprintf("fps=30,scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1",
@@ -131,6 +170,12 @@ func (p exportPreset) videoFilter() string {
 }
 
 func encode(ctx context.Context, ffmpeg, destination string, p project, preset exportPreset) error {
+	if err := p.validateTimeline(p.Clips); err != nil {
+		return err
+	}
+	if len(p.Clips) == 0 {
+		return errors.New("时间线为空")
+	}
 	if target, err := os.Stat(destination); err == nil {
 		for _, m := range p.Media {
 			if source, err := os.Stat(m.Path); err == nil && os.SameFile(target, source) {
@@ -146,20 +191,16 @@ func encode(ctx context.Context, ffmpeg, destination string, p project, preset e
 	var files strings.Builder
 	for i, c := range p.Clips {
 		m := p.Media[c.Source]
-		name := fmt.Sprintf("segment-%06d.mp4", i)
-		args := []string{"-ss", seconds(c.In), "-i", m.Path}
-		if m.Still {
-			args = []string{"-loop", "1", "-framerate", "30", "-i", m.Path}
+		extension := "mp4"
+		var args []string
+		if preset.extension == "mp3" {
+			extension = "wav"
+			args = audioSegment(m, c)
+		} else {
+			args = preset.videoSegment(m, c)
 		}
-		audio := "0:a:0"
-		if !m.Audio {
-			args = append(args, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo")
-			audio = "1:a:0"
-		}
-		args = append(args, "-map", "0:v:0", "-map", audio, "-t", seconds(c.length()),
-			"-vf", preset.videoFilter(),
-			"-af", "apad", "-ar", "48000", "-ac", "2", "-c:a", "aac",
-			"-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", name)
+		name := fmt.Sprintf("segment-%06d.%s", i, extension)
+		args = append(args, name)
 		if err := runFFmpeg(ctx, ffmpeg, dir, args...); err != nil {
 			return fmt.Errorf("片段 %d：%w", i+1, err)
 		}
@@ -168,10 +209,41 @@ func encode(ctx context.Context, ffmpeg, destination string, p project, preset e
 	if err := os.WriteFile(filepath.Join(dir, "segments.txt"), []byte(files.String()), 0600); err != nil {
 		return err
 	}
-	if err := runFFmpeg(ctx, ffmpeg, dir, "-f", "concat", "-i", "segments.txt", "-c", "copy", "-movflags", "+faststart", "output.mp4"); err != nil {
+	output := "output." + preset.extension
+	args, err := p.exportStreams(ctx, ffmpeg, dir, preset)
+	if err != nil {
 		return err
 	}
-	return os.Rename(filepath.Join(dir, "output.mp4"), destination)
+	if err := runFFmpeg(ctx, ffmpeg, dir, append(args, output)...); err != nil {
+		return err
+	}
+	return os.Rename(filepath.Join(dir, output), destination)
+}
+
+// Join lossless segments before MP3 encoding to avoid encoder padding at cuts.
+func audioSegment(m media, c clip) []string {
+	args := []string{"-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"}
+	if m.Audio {
+		args = []string{"-ss", seconds(c.In), "-i", m.Path}
+	}
+	return append(args, "-map", "0:a:0", "-vn", "-af", "apad", "-t", seconds(c.length()), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le")
+}
+
+func (preset exportPreset) videoSegment(m media, c clip) []string {
+	args := []string{"-ss", seconds(c.In), "-i", m.Path}
+	if m.Still {
+		args = []string{"-loop", "1", "-framerate", "30", "-i", m.Path}
+	}
+	audio := "0:a:0"
+	if !m.Audio {
+		args = append(args, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo")
+		audio = "1:a:0"
+	}
+	args = append(args, "-map", "0:V:0", "-map", audio, "-t", seconds(c.length()),
+		"-vf", preset.videoFilter(),
+		"-af", "apad", "-ar", "48000", "-ac", "2", "-c:a", "aac",
+		"-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p")
+	return args
 }
 
 func runFFmpeg(ctx context.Context, ffmpeg, dir string, args ...string) error {

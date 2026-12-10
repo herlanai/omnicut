@@ -14,6 +14,19 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$contents/MacOS/om
 go run ./scripts/icon assets/icon.png "$contents/Resources/AppIcon.icns"
 cp -R licenses "$contents/Resources/"
 
+# Pin the self-contained arm64 executable so Finder launches need no system FFmpeg.
+python3 -m pip download --disable-pip-version-check --no-deps --only-binary=:all: \
+  --platform macosx_12_0_arm64 --require-hashes -r scripts/ffmpeg-macos-arm64.txt -d "$staging"
+wheel=$(find "$staging" -name 'imageio_ffmpeg-*.whl')
+mkdir -p "$contents/Helpers"
+unzip -p "$wheel" 'imageio_ffmpeg/binaries/ffmpeg-macos-aarch64-*' > "$contents/Helpers/ffmpeg"
+unzip -p "$wheel" '*/licenses/LICENSE' > "$contents/Resources/licenses/imageio-ffmpeg-LICENSE.txt"
+chmod 755 "$contents/Helpers/ffmpeg"
+codesign --force --sign - "$contents/Helpers/ffmpeg"
+"$contents/Helpers/ffmpeg" -L > "$contents/Resources/licenses/FFmpeg-notice.txt" 2>&1
+
+sh scripts/package-speech.sh "$contents" "$staging"
+
 cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -24,11 +37,21 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>omnicut</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.2.1</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>NSCameraUsageDescription</key><string>在录屏右下角叠加摄像头画面。</string>
+<key>NSMicrophoneUsageDescription</key><string>录制视频讲解的麦克风旁白。</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+cp "$contents/Info.plist" "$staging/recorder.plist"
+plutil -replace CFBundleIdentifier -string com.herlanai.omnicut.recorder "$staging/recorder.plist"
+plutil -replace CFBundleExecutable -string omnicut-recorder "$staging/recorder.plist"
+xcrun swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos12.3 \
+  -module-cache-path "$staging/swift-cache" -Xlinker -sectcreate -Xlinker __TEXT \
+  -Xlinker __info_plist -Xlinker "$staging/recorder.plist" scripts/recorder/*.swift \
+  -o "$contents/Helpers/omnicut-recorder"
+codesign --force --sign - "$contents/Helpers/omnicut-recorder"
 codesign --force --sign - "$app"
 codesign --verify "$app"
 

@@ -14,7 +14,9 @@ func (e *editor) openAI() {
 	e.pause()
 	if e.aiPrompt == nil {
 		e.aiPrompt = ui.NewTextBuffer("剪掉较长的停顿，保留原有片段顺序。")
-		e.aiModel = ui.NewTextBuffer(defaultAIModel)
+		if e.config.Backend == "" {
+			e.config = defaultSettings()
+		}
 	}
 	e.aiOpen = true
 	e.aiPlan, e.aiMessage = editPlan{}, ""
@@ -27,14 +29,22 @@ func (e *editor) closeAI() {
 	}
 }
 
-func (e *editor) generateEdit() {
-	prompt, model := strings.TrimSpace(e.aiPrompt.String()), strings.TrimSpace(e.aiModel.String())
-	if prompt == "" || model == "" || utf8.RuneCountInString(prompt) > 800 || len(model) > 100 {
-		e.aiMessage = "请输入模型名和 800 字以内的剪辑要求。"
+func (e *editor) startAI(automatic bool) {
+	if e.busy {
 		return
 	}
-	if strings.Contains(strings.ToLower(model), "cloud") {
-		e.aiMessage = "请选择本机安装的 Ollama 模型。"
+	prompt := strings.TrimSpace(e.aiPrompt.String())
+	if prompt == "" || utf8.RuneCountInString(prompt) > 800 {
+		e.aiMessage = "请输入 800 字以内的剪辑要求。"
+		return
+	}
+	config := e.config
+	if err := config.validate(); err != nil {
+		e.aiMessage = err.Error()
+		return
+	}
+	if automatic {
+		e.startAutoEdit(config, prompt)
 		return
 	}
 	snapshot, ffmpeg := e.project, e.ffmpeg
@@ -43,7 +53,7 @@ func (e *editor) generateEdit() {
 	e.aiCancel = cancel
 	e.task("正在 AI 粗剪…", func(context.Context) (func(), error) {
 		defer cancel()
-		plan, err := makeEditPlan(ctx, ffmpeg, model, prompt, snapshot)
+		plan, err := makeEditPlan(ctx, ffmpeg, config, prompt, snapshot, nil)
 		return func() {
 			e.aiCancel = nil
 			if !e.aiOpen {
@@ -61,11 +71,17 @@ func (e *editor) generateEdit() {
 }
 
 func (e *editor) applyAI() {
-	e.checkpoint()
-	e.Clips = e.aiPlan.Clips
+	if len(e.aiPlan.Clips) == 0 {
+		return
+	}
+	previous := e.Clips
+	if err := e.project.replaceTimeline(e.aiPlan.Clips); err != nil {
+		e.aiMessage = err.Error()
+		return
+	}
 	e.closeAI()
 	e.aiPlan = editPlan{}
-	e.seek(0)
+	e.finishEdit(previous, 0)
 	e.status = "已应用 AI 粗剪，可预览或撤销"
 }
 
@@ -74,14 +90,13 @@ func (e *editor) aiDialog() *ui.Element {
 		return ui.Dialog("ai-dialog", "AI 粗剪", false, nil)
 	}
 	return ui.Dialog("ai-dialog", "AI 粗剪", true, e.closeAI,
-		label("ai-local", "本机 Ollama 根据时长、静音区间和镜头切点生成方案。").Wrap(true),
-		label("ai-model-label", "Ollama 模型"),
-		ui.Input("ai-model", "Ollama 模型", e.aiModel).Disabled(e.busy),
+		label("ai-provider", "当前后端 · "+e.config.Backend+"，将发送剪辑要求与时长、停顿及镜头切点。").Wrap(true),
 		label("ai-prompt-label", "剪辑要求"),
 		ui.Textarea("ai-prompt", "剪辑要求", e.aiPrompt).Height(90).Disabled(e.busy),
 		label("ai-report", e.aiMessage).Wrap(true),
 		ui.Row("ai-actions",
-			action("ai-generate", "生成方案", 100, e.busy, e.generateEdit).Variant(ui.Secondary),
+			action("ai-generate", "生成方案", 100, e.busy, func() { e.startAI(false) }).Variant(ui.Secondary),
+			action("ai-auto", "自动剪辑", 100, e.busy, func() { e.startAI(true) }),
 			action("ai-apply", "应用到时间线", 128, e.busy || len(e.aiPlan.Clips) == 0, e.applyAI),
 		),
 	).Width(490)

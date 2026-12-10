@@ -63,15 +63,24 @@ func analyzeClip(ctx context.Context, ffmpeg string, m media, c clip, index int)
 	}
 	result.Kind = "video"
 	args := []string{"-nostdin", "-hide_banner", "-nostats", "-ss", seconds(c.In), "-t", seconds(c.length()), "-i", m.Path,
-		"-map", "0:v:0",
-		"-vf", "scale=320:-2,fps=5,select='gt(scene,0.35)',showinfo", "-vsync", "vfr"}
+		"-map", "0:V:0",
+		"-vf", "scale=320:-2,fps=5,select='gt(scene,0.35)',showinfo"}
 	if m.Audio {
 		args = append(args, "-map", "0:a:0", "-af", "silencedetect=noise=-35dB:d=0.35")
 	}
 	args = append(args, "-f", "null", "-")
 	output, err := exec.CommandContext(ctx, ffmpeg, args...).CombinedOutput()
 	if err != nil {
-		return result, fmt.Errorf("无法分析片段 %d：%w", index, err)
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
+		diagnostic := strings.TrimSpace(string(output))
+		if diagnostic != "" {
+			lines := strings.Split(diagnostic, "\n")
+			diagnostic = strings.Join(lines[max(0, len(lines)-3):], " · ")
+			return result, fmt.Errorf("无法分析片段 %d（%s）：%s：%w", index, m.name(), shortName(diagnostic, 240), err)
+		}
+		return result, fmt.Errorf("无法分析片段 %d（%s）：%w", index, m.name(), err)
 	}
 	result.Silences, result.SceneCutsMS = parseSignals(string(output), result.DurationMS)
 	return result, nil
@@ -108,12 +117,19 @@ func parseSignals(output string, durationMS int64) ([]cutRange, []int64) {
 	return silence, scenes
 }
 
-func makeEditPlan(ctx context.Context, ffmpeg, model, prompt string, p project) (editPlan, error) {
+func makeEditPlan(ctx context.Context, ffmpeg string, config aiSettings, prompt string, p project, progress func(string, *clip) error) (editPlan, error) {
 	sources := p.Clips
 	if len(sources) == 0 {
+		sources = make([]clip, 0, len(p.Media))
 		for i, m := range p.Media {
 			sources = append(sources, clip{Source: i, Out: m.Duration})
 		}
+	}
+	if err := p.validateTimeline(sources); err != nil {
+		return editPlan{}, err
+	}
+	if len(sources) == 0 {
+		return editPlan{}, errors.New("没有可剪辑的素材")
 	}
 	if len(sources) > maxAIClips || (project{Clips: sources}).duration() > 20*time.Minute {
 		return editPlan{}, errors.New("AI 粗剪每次支持 40 个以内的片段，合计最多 20 分钟")
@@ -121,6 +137,11 @@ func makeEditPlan(ctx context.Context, ffmpeg, model, prompt string, p project) 
 	var inputs []clipAnalysis
 	signals := 0
 	for i, c := range sources {
+		if progress != nil {
+			if err := progress(fmt.Sprintf("分析素材 %d/%d · %s", i+1, len(sources), p.Media[c.Source].name()), &c); err != nil {
+				return editPlan{}, err
+			}
+		}
 		analysis, err := analyzeClip(ctx, ffmpeg, p.Media[c.Source], c, i+1)
 		if err != nil {
 			return editPlan{}, err
@@ -131,7 +152,12 @@ func makeEditPlan(ctx context.Context, ffmpeg, model, prompt string, p project) 
 		}
 		inputs = append(inputs, analysis)
 	}
-	draft, err := askOllama(ctx, ollamaChatURL, model, prompt, inputs)
+	if progress != nil {
+		if err := progress(fmt.Sprintf("%s 正在编排 %d 个片段", config.Backend, len(inputs)), nil); err != nil {
+			return editPlan{}, err
+		}
+	}
+	draft, err := config.requestEdit(ctx, prompt, inputs, nil)
 	if err != nil {
 		return editPlan{}, err
 	}
@@ -149,29 +175,23 @@ const editFormat = `{
 	}
 }`
 
-func askOllama(ctx context.Context, endpoint, model, prompt string, clips []clipAnalysis) (modelEdit, error) {
-	const instructions = `You create rough video edits from measured clip metadata. Respond in the requested JSON schema. Explain the edit briefly in Chinese. cuts is the playback order, and includes only the ranges to keep. The clip field is the 1-based ID given in the input. All start_ms and end_ms values are integers relative to the start of that input clip, with 0 <= start_ms < end_ms <= duration_ms and at least 40 ms per range. Keep the existing order unless the user asks to reorder. When removing pauses, use the reported silence ranges and keep short margins to avoid abrupt cuts. When choosing shots, use scene cuts as candidate boundaries. Respect any requested total length. You did not see the images or hear what was said and may not claim to identify visual subjects or speech topics. Retain one valid range when the available evidence cannot support a requested edit.`
-	input, err := json.Marshal(struct {
-		Instruction string         `json:"instruction"`
-		Clips       []clipAnalysis `json:"clips"`
-	}{prompt, clips})
-	if err != nil {
-		return modelEdit{}, err
-	}
+const instructions = `You create rough video edits from measured clip metadata. Respond in the requested JSON schema. Explain the edit briefly in Chinese. cuts is the playback order, and includes only the ranges to keep. The clip field is the 1-based ID given in the input. All start_ms and end_ms values are integers relative to the start of that input clip, with 0 <= start_ms < end_ms <= duration_ms and at least 40 ms per range. Keep the existing order unless the user asks to reorder. When removing pauses, use the reported silence ranges and keep short margins to avoid abrupt cuts. When choosing shots, use scene cuts as candidate boundaries. Respect any requested total length. You did not see the images or hear what was said and may not claim to identify visual subjects or speech topics. Retain one valid range when the available evidence cannot support a requested edit.`
+
+func askOllama(ctx context.Context, endpoint, model, system, schema string, input []byte) (string, error) {
 	request, err := json.Marshal(map[string]any{
-		"model": model, "stream": false, "think": false, "format": json.RawMessage(editFormat),
+		"model": model, "stream": false, "think": false, "format": json.RawMessage(schema),
 		"options": map[string]any{"temperature": 0, "num_ctx": 8192},
 		"messages": []map[string]string{
-			{"role": "system", "content": instructions},
+			{"role": "system", "content": system},
 			{"role": "user", "content": string(input)},
 		},
 	})
 	if err != nil {
-		return modelEdit{}, err
+		return "", err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(request))
 	if err != nil {
-		return modelEdit{}, err
+		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	// Keep the clip metadata on the local service even if it returns a redirect.
@@ -179,16 +199,16 @@ func askOllama(ctx context.Context, endpoint, model, prompt string, clips []clip
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return modelEdit{}, ctx.Err()
+			return "", ctx.Err()
 		}
-		return modelEdit{}, errors.New("无法连接本机 Ollama，请先启动 Ollama")
+		return "", errors.New("无法连接本机 Ollama，请先启动 Ollama")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return modelEdit{}, fmt.Errorf("Ollama 找不到模型 %s，请先安装该模型", model)
+		return "", fmt.Errorf("Ollama 找不到模型 %s，请先安装该模型", model)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return modelEdit{}, fmt.Errorf("本机 Ollama 请求失败（HTTP %d）", resp.StatusCode)
+		return "", fmt.Errorf("本机 Ollama 请求失败（HTTP %d）", resp.StatusCode)
 	}
 	var result struct {
 		Message struct {
@@ -196,13 +216,9 @@ func askOllama(ctx context.Context, endpoint, model, prompt string, clips []clip
 		} `json:"message"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
-		return modelEdit{}, fmt.Errorf("无法读取 AI 响应：%w", err)
+		return "", fmt.Errorf("无法读取 AI 响应：%w", err)
 	}
-	var edit modelEdit
-	if err := json.Unmarshal([]byte(result.Message.Content), &edit); err != nil {
-		return modelEdit{}, errors.New("AI 没有返回可用的剪辑方案")
-	}
-	return edit, nil
+	return result.Message.Content, nil
 }
 
 func resolveEdit(sources []clip, draft modelEdit) (editPlan, error) {

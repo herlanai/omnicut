@@ -28,17 +28,8 @@ func TestAIEditUsesRelativeClipTimeAndRejectsInvalidCuts(t *testing.T) {
 	}
 }
 
-func TestLocalAICut(t *testing.T) {
-	model := os.Getenv("OMNICUT_TEST_OLLAMA")
-	if model == "" {
-		t.Skip("set OMNICUT_TEST_OLLAMA to exercise a locally installed model")
-	}
-	ffmpeg := findFFmpeg()
-	if ffmpeg == "" {
-		t.Fatal("FFmpeg is required for the AI integration check")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
+func analysisFixture(t *testing.T, ctx context.Context, ffmpeg string) media {
+	t.Helper()
 	dir := t.TempDir()
 	if err := runFFmpeg(ctx, ffmpeg, dir,
 		"-f", "lavfi", "-i", "color=black:size=320x180:rate=30:duration=1",
@@ -52,13 +43,39 @@ func TestLocalAICut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := project{Media: []media{m}}
+	return m
+}
+
+func TestVideoAnalysisSignals(t *testing.T) {
+	ffmpeg := findFFmpeg()
+	if ffmpeg == "" {
+		t.Skip("FFmpeg unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	m := analysisFixture(t, ctx, ffmpeg)
 	report, err := analyzeClip(ctx, ffmpeg, m, clip{Out: m.Duration}, 1)
 	if err != nil || len(report.Silences) == 0 || len(report.SceneCutsMS) == 0 {
 		t.Fatalf("missing analysis signals: %+v, %v", report, err)
 	}
 	t.Logf("silence: %v; scene: %v", report.Silences, report.SceneCutsMS)
-	draft, err := makeEditPlan(ctx, ffmpeg, model, "仅保留第 1 个片段开头的 1 秒，剪辑范围从 0 毫秒到 1000 毫秒。", p)
+}
+
+func TestLocalAICut(t *testing.T) {
+	model := os.Getenv("OMNICUT_TEST_OLLAMA")
+	if model == "" {
+		t.Skip("set OMNICUT_TEST_OLLAMA to exercise a locally installed model")
+	}
+	ffmpeg := findFFmpeg()
+	if ffmpeg == "" {
+		t.Fatal("FFmpeg is required for the AI integration check")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	dir := t.TempDir()
+	m := analysisFixture(t, ctx, ffmpeg)
+	p := project{Media: []media{m}}
+	draft, err := makeEditPlan(ctx, ffmpeg, aiSettings{Backend: "ollama", OllamaModel: model}, "仅保留第 1 个片段开头的 1 秒，剪辑范围从 0 毫秒到 1000 毫秒。", p, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
