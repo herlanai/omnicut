@@ -16,13 +16,14 @@ type overlayClip struct {
 func (o overlayClip) end() time.Duration { return o.Start + o.Clip.length() }
 
 type timelineState struct {
+	muted          map[int]bool
 	positionedBase bool
 	main           []clip
 	layers         []videoLayer
 }
 
 func (p project) timelineState() timelineState {
-	return timelineState{p.PositionedBase, p.Clips, p.Layers}
+	return timelineState{p.MutedLayers, p.PositionedBase, p.Clips, p.Layers}
 }
 
 type videoLayer []overlayClip
@@ -154,8 +155,10 @@ func (e *editor) deleteLayer(level int) {
 			return
 		}
 		e.Clips = nil
+		e.removeMuteLevel(0)
 		e.PositionedBase = len(e.Layers) > 0
 	} else {
+		e.removeMuteLevel(level)
 		e.Layers = slices.Delete(slices.Clone(e.Layers), level-1, level)
 	}
 	if e.PositionedBase && len(e.Clips) == 0 && len(e.Layers) > 0 {
@@ -171,6 +174,11 @@ func (e *editor) deleteLayer(level int) {
 		}
 		if len(clips) == len(e.Layers[0]) {
 			e.Clips = clips
+			bottomMuted := e.MutedLayers[1]
+			e.removeMuteLevel(1)
+			if bottomMuted {
+				e.MutedLayers[0] = true
+			}
 			e.Layers = slices.Delete(slices.Clone(e.Layers), 0, 1)
 			e.PositionedBase = false
 		}

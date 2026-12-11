@@ -19,7 +19,7 @@ import (
 func TestEditThroughNativeControls(t *testing.T) {
 	e := &editor{
 		project: project{Media: []media{{Path: "/test/woodland.png", Still: true, Duration: 3 * time.Second}}},
-		asset:   0, selection: -1, status: "就绪", ffmpeg: "ffmpeg", viewportHeight: 650,
+		asset:   0, selection: -1, status: "就绪", ffmpeg: "ffmpeg", viewportHeight: 650, viewportWidth: 980,
 	}
 	surface, err := ui.NewSurface(980, 650, editorTheme())
 	if err != nil {
@@ -84,7 +84,7 @@ func TestEditThroughNativeControls(t *testing.T) {
 		}
 	}
 	bar, _ := surface.Bounds("title-bar")
-	for _, id := range []string{"toggle-library", "project-name", "open-project", "save-project", "export"} {
+	for _, id := range []string{"brand-mark", "wordmark", "toggle-library", "project-name", "open-project", "save-project", "export"} {
 		bounds, ok := surface.Bounds(id)
 		if !ok || bounds.Y+bounds.H/2 != bar.Y+bar.H/2 {
 			t.Errorf("%s is not centered in the title bar: %+v, bar %+v", id, bounds, bar)
@@ -565,7 +565,7 @@ func TestCompactIconRendering(t *testing.T) {
 		var glyph image.Rectangle
 		for y := 0; y < frame.Bounds().Dy(); y++ {
 			for x := 0; x < frame.Bounds().Dx(); x++ {
-				if frame.RGBAAt(x, y).R > 150 {
+				if frame.RGBAAt(x, y).R < 150 {
 					glyph = glyph.Union(image.Rect(x, y, x+1, y+1))
 				}
 			}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	ui "github.com/herlanai/omnigo/omniui/baseui"
+	"github.com/herlanai/omnigo/omniui/icon/lucide"
 )
 
 type stripKey struct {
@@ -94,6 +95,15 @@ func (e *editor) drawFilmstrip(p *ui.Painter, box ui.Rect, m media, c clip) {
 	if area.W <= 0 || area.H <= 0 {
 		return
 	}
+	if m.AudioOnly {
+		if box.W >= 26 {
+			p.Icon(lucide.Must("music"), ui.Rect{X: box.X + 5, Y: box.Y + box.H/2 - 8, W: 16, H: 16}, rgb(0xffffff), 1.5)
+		}
+		if room := int((box.W - 32) / 13); room > 0 {
+			p.Text(box.X+26, box.Y+box.H/2+5, shortName(m.name(), room), rgb(0xffffff))
+		}
+		return
+	}
 	aspect := 16.0 / 9
 	if m.Poster != nil && !m.Poster.Bounds().Empty() {
 		b := m.Poster.Bounds()
@@ -119,6 +129,6 @@ func (e *editor) drawFilmstrip(p *ui.Painter, box ui.Rect, m media, c clip) {
 		p.Image(ui.Rect{X: area.X + float64(i)*cell + (cell-w)/2, Y: area.Y + (area.H-h)/2, W: w, H: h}, frame, 0)
 	}
 	if room := int((box.W - 12) / 13); room > 0 {
-		p.Text(box.X+5, box.Y+box.H-4, shortName(m.name(), room), ink)
+		p.Text(box.X+5, box.Y+box.H-4, shortName(m.name(), room), rgb(0xffffff))
 	}
 }

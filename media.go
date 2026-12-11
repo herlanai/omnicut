@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,6 +89,10 @@ func inspect(ctx context.Context, ffmpeg, path string) (media, error) {
 	cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-hide_banner", "-nostats", "-i", path,
 		"-map", "0:V:0", "-an", "-sn", "-vf", "scale=640:360:force_original_aspect_ratio=decrease",
 		"-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1")
+	m.AudioOnly = slices.Contains(musicExtensions, strings.ToLower(strings.TrimPrefix(filepath.Ext(path), ".")))
+	if m.AudioOnly {
+		cmd = exec.CommandContext(ctx, ffmpeg, "-nostdin", "-hide_banner", "-nostats", "-i", path, "-map", "0:a:0", "-frames:a", "1", "-f", "null", "-")
+	}
 	var diagnostics bytes.Buffer
 	cmd.Stderr = &diagnostics
 	data, err := cmd.Output()
@@ -95,6 +100,9 @@ func inspect(ctx context.Context, ffmpeg, path string) (media, error) {
 		return m, ctx.Err()
 	}
 	if err != nil {
+		if m.AudioOnly {
+			return m, fmt.Errorf("无法解码音乐：%w", err)
+		}
 		if strings.Contains(diagnostics.String(), "matches no streams") {
 			return m, errors.New("文件中没有视频轨道")
 		}
@@ -103,15 +111,19 @@ func inspect(ctx context.Context, ffmpeg, path string) (media, error) {
 	input, _, _ := strings.Cut(diagnostics.String(), "Stream mapping:")
 	duration := durationPattern.FindStringSubmatch(input)
 	size := dimensionsPattern.FindStringSubmatch(input)
-	if duration == nil || size == nil {
-		return m, errors.New("无法读取视频时长或画面尺寸")
+	if duration == nil || (!m.AudioOnly && size == nil) {
+		return m, errors.New("无法读取素材时长或画面尺寸")
 	}
 	hours, _ := strconv.Atoi(duration[1])
 	minutes, _ := strconv.Atoi(duration[2])
 	seconds, _ := strconv.ParseFloat(duration[3], 64)
 	m.Duration = time.Duration(hours)*time.Hour + time.Duration(minutes)*time.Minute + time.Duration(seconds*float64(time.Second))
 	if m.Duration <= 0 {
-		return m, errors.New("视频时长必须大于零")
+		return m, errors.New("素材时长必须大于零")
+	}
+	if m.AudioOnly {
+		m.Audio = true
+		return m, nil
 	}
 	m.Width, _ = strconv.Atoi(size[1])
 	m.Height, _ = strconv.Atoi(size[2])

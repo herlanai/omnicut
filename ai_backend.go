@@ -19,24 +19,32 @@ import (
 )
 
 type aiSettings struct {
-	CameraShape                    string `json:",omitempty"`
-	MouseRay, ClickZoom            bool   `json:",omitempty"`
-	Backend                        string
-	CodeBuddyPath, PiPath          string
-	PiModel, DSHModel, OllamaModel string
-	DeepSeekKey                    string `json:",omitempty"`
-	KeyFile                        string `json:",omitempty"` // Compatibility with previously saved settings.
+	Models                                       agentPreferences
+	CameraShape                                  string `json:",omitempty"`
+	MouseRay, ClickZoom                          bool   `json:",omitempty"`
+	Backend                                      string
+	CodexPath, ClaudePath, CodeBuddyPath, PiPath string
+	PiModel, DSHModel, OllamaModel               string
+	DeepSeekKey                                  string `json:",omitempty"`
+	KeyFile                                      string `json:",omitempty"` // Compatibility with previously saved settings.
 }
 
 func defaultSettings() aiSettings {
-	return aiSettings{CameraShape: "rectangle", Backend: "ollama", PiPath: "pi", CodeBuddyPath: "codebuddy", PiModel: "deepseek-flash", DSHModel: "deepseek-flash", OllamaModel: defaultAIModel}
+	return aiSettings{CameraShape: "rectangle", Backend: "ollama", CodexPath: "codex", ClaudePath: "claude", PiPath: "pi", CodeBuddyPath: "codebuddy", PiModel: "deepseek-flash", DSHModel: "deepseek-flash", OllamaModel: defaultAIModel}
 }
 
 func (s aiSettings) validate() error {
+	if err := s.choice(s.Backend).validate(); err != nil {
+		return err
+	}
 	switch s.Backend {
 	case "ollama":
 		if s.OllamaModel == "" || strings.Contains(strings.ToLower(s.OllamaModel), "cloud") {
 			return errors.New("请填写本机 Ollama 模型名")
+		}
+	case "codex", "claude":
+		if s.command() == "" {
+			return errors.New("请填写 Agent 命令或绝对路径")
 		}
 	case "codebuddy":
 		if s.CodeBuddyPath == "" {
@@ -90,7 +98,7 @@ func (s aiSettings) requestJSON(ctx context.Context, system, schema string, inpu
 	var err error
 	var output string
 	var key string
-	if s.Backend != "codebuddy" {
+	if s.Backend == "pi" || s.Backend == "dsh-go" {
 		key = s.DeepSeekKey
 		if key == "" && s.KeyFile != "" {
 			file, err := os.Open(s.KeyFile)
@@ -129,12 +137,21 @@ func (s aiSettings) requestJSON(ctx context.Context, system, schema string, inpu
 			return "", err
 		}
 		output = result.Text
-	case "codebuddy", "pi":
-		command := s.CodeBuddyPath
+	case "codex", "claude", "codebuddy", "pi":
+		command := s.command()
 		args := []string{"-p", "--output-format", "text", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--system-prompt", system}
+		if s.Backend == "codex" {
+			args = []string{"exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "-c", "features.shell_tool=false", "-c", "features.apps=false", "-c", "features.hooks=false", "-c", "mcp_servers={}", "--color", "never"}
+			input = append([]byte(system+"\nDo not use tools. Input JSON follows:\n"), input...)
+		}
 		if s.Backend == "pi" {
-			command = s.PiPath
 			args = []string{"-p", "--no-session", "--no-tools", "--no-extensions", "--no-skills", "--no-context-files", "--provider", "deepseek", "--model", s.PiModel, "--system-prompt", system}
+		}
+		if s.Backend != "pi" {
+			args = s.modelArgs(args)
+		}
+		if s.Backend == "codex" {
+			args = append(args, "-")
 		}
 		output, err = runEditCLI(ctx, command, args, input, key)
 		if err != nil {
@@ -151,31 +168,71 @@ func (s aiSettings) requestJSON(ctx context.Context, system, schema string, inpu
 	return output, nil
 }
 
-func runEditCLI(ctx context.Context, command string, args []string, input []byte, key string) (string, error) {
+func (s aiSettings) command() string {
+	switch s.Backend {
+	case "codex":
+		return s.CodexPath
+	case "claude":
+		return s.ClaudePath
+	case "codebuddy":
+		return s.CodeBuddyPath
+	case "pi":
+		return s.PiPath
+	}
+	return ""
+}
+
+func agentDirs() []string {
 	home, _ := os.UserHomeDir()
 	dirs := filepath.SplitList(os.Getenv("PATH"))
 	dirs = append(dirs, filepath.Join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin")
 	nodes, _ := filepath.Glob(filepath.Join(home, ".nvm", "versions", "node", "*", "bin"))
 	slices.Reverse(nodes)
 	dirs = append(dirs, nodes...)
-	binary := command
-	if !filepath.IsAbs(command) {
-		if strings.Contains(command, "/") {
-			return "", errors.New("CLI 请填写命令名或绝对路径")
+	for _, sub := range []string{".npm-global/bin", ".codebuddy/bin", ".local/share/omnimind/codebuddy/node_modules/.bin", ".volta/bin", ".bun/bin", ".local/share/mise/shims", ".asdf/shims"} {
+		dirs = append(dirs, filepath.Join(home, sub))
+	}
+	return append(dirs, "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS", "/Applications/Codex.app/Contents/Resources", "/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin")
+}
+
+func agentBinary(command string, dirs []string) (string, error) {
+	if filepath.IsAbs(command) {
+		return exec.LookPath(command)
+	}
+	binary := ""
+	if strings.Contains(command, "/") {
+		return "", errors.New("CLI 请填写命令名或绝对路径")
+	}
+	for _, dir := range dirs {
+		if !filepath.IsAbs(dir) {
+			continue
 		}
-		binary = ""
-		for _, dir := range dirs {
-			if !filepath.IsAbs(dir) {
-				continue
+		if p, err := exec.LookPath(filepath.Join(dir, command)); err == nil {
+			binary = p
+			break
+		}
+	}
+	if binary == "" && command == "codebuddy" {
+		if alt, err := agentBinary("codebuddy-code", dirs); err == nil {
+			return alt, nil
+		}
+		if alt, err := agentBinary("cbc", dirs); err == nil {
+			if target, err := filepath.EvalSymlinks(alt); err == nil && strings.Contains(strings.ToLower(target), "codebuddy") {
+				return alt, nil
 			}
-			if p, err := exec.LookPath(filepath.Join(dir, command)); err == nil {
-				binary = p
-				break
-			}
 		}
-		if binary == "" {
-			return "", fmt.Errorf("找不到 %s，请在设置中指定 CLI 的绝对路径", command)
-		}
+	}
+	if binary == "" {
+		return "", fmt.Errorf("找不到 %s，请在设置中指定 CLI 的绝对路径", command)
+	}
+	return binary, nil
+}
+
+func runEditCLI(ctx context.Context, command string, args []string, input []byte, key string) (string, error) {
+	dirs := agentDirs()
+	binary, err := agentBinary(command, dirs)
+	if err != nil {
+		return "", err
 	}
 	dir, err := os.MkdirTemp("", "omnicut-ai-*")
 	if err != nil {

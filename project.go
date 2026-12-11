@@ -11,13 +11,14 @@ import (
 )
 
 type media struct {
-	Path     string
-	Duration time.Duration
-	Still    bool
-	Audio    bool
-	Width    int
-	Height   int
-	Poster   image.Image `json:"-"`
+	Path      string
+	Duration  time.Duration
+	Still     bool
+	Audio     bool
+	AudioOnly bool
+	Width     int
+	Height    int
+	Poster    image.Image `json:"-"`
 }
 
 func (m media) name() string { return filepath.Base(m.Path) }
@@ -50,6 +51,8 @@ func (p project) canvasRatio() aspectRatio {
 }
 
 type project struct {
+	Title          string
+	MutedLayers    map[int]bool
 	PositionedBase bool
 	Layers         []videoLayer
 	EditRecords    []editRecord

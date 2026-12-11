@@ -61,10 +61,13 @@ func analyzeClip(ctx context.Context, ffmpeg string, m media, c clip, index int)
 	if m.Still {
 		return result, nil
 	}
-	result.Kind = "video"
-	args := []string{"-nostdin", "-hide_banner", "-nostats", "-ss", seconds(c.In), "-t", seconds(c.length()), "-i", m.Path,
-		"-map", "0:V:0",
-		"-vf", "scale=320:-2,fps=5,select='gt(scene,0.35)',showinfo"}
+	args := []string{"-nostdin", "-hide_banner", "-nostats", "-ss", seconds(c.In), "-t", seconds(c.length()), "-i", m.Path}
+	result.Kind = "audio"
+	if !m.AudioOnly {
+		result.Kind = "video"
+		args = append(args, "-map", "0:V:0",
+			"-vf", "scale=320:-2,fps=5,select='gt(scene,0.35)',showinfo")
+	}
 	if m.Audio {
 		args = append(args, "-map", "0:a:0", "-af", "silencedetect=noise=-35dB:d=0.35")
 	}
@@ -118,39 +121,9 @@ func parseSignals(output string, durationMS int64) ([]cutRange, []int64) {
 }
 
 func makeEditPlan(ctx context.Context, ffmpeg string, config aiSettings, prompt string, p project, progress func(string, *clip) error) (editPlan, error) {
-	sources := p.Clips
-	if len(sources) == 0 {
-		sources = make([]clip, 0, len(p.Media))
-		for i, m := range p.Media {
-			sources = append(sources, clip{Source: i, Out: m.Duration})
-		}
-	}
-	if err := p.validateTimeline(sources); err != nil {
+	sources, inputs, err := analyzeTimeline(ctx, ffmpeg, p, progress)
+	if err != nil {
 		return editPlan{}, err
-	}
-	if len(sources) == 0 {
-		return editPlan{}, errors.New("没有可剪辑的素材")
-	}
-	if len(sources) > maxAIClips || (project{Clips: sources}).duration() > 20*time.Minute {
-		return editPlan{}, errors.New("AI 粗剪每次支持 40 个以内的片段，合计最多 20 分钟")
-	}
-	var inputs []clipAnalysis
-	signals := 0
-	for i, c := range sources {
-		if progress != nil {
-			if err := progress(fmt.Sprintf("分析素材 %d/%d · %s", i+1, len(sources), p.Media[c.Source].name()), &c); err != nil {
-				return editPlan{}, err
-			}
-		}
-		analysis, err := analyzeClip(ctx, ffmpeg, p.Media[c.Source], c, i+1)
-		if err != nil {
-			return editPlan{}, err
-		}
-		signals += len(analysis.Silences) + len(analysis.SceneCutsMS)
-		if signals > 300 {
-			return editPlan{}, errors.New("检测到的剪辑点过多，请缩短待粗剪的时间线")
-		}
-		inputs = append(inputs, analysis)
 	}
 	if progress != nil {
 		if err := progress(fmt.Sprintf("%s 正在编排 %d 个片段", config.Backend, len(inputs)), nil); err != nil {
@@ -162,6 +135,47 @@ func makeEditPlan(ctx context.Context, ffmpeg string, config aiSettings, prompt 
 		return editPlan{}, err
 	}
 	return resolveEdit(sources, draft)
+}
+
+func analyzeTimeline(ctx context.Context, ffmpeg string, p project, progress func(string, *clip) error) ([]clip, []clipAnalysis, error) {
+	sources := p.Clips
+	if len(sources) == 0 {
+		sources = make([]clip, 0, len(p.Media))
+		for i, m := range p.Media {
+			if m.AudioOnly {
+				continue
+			}
+			sources = append(sources, clip{Source: i, Out: m.Duration})
+		}
+	}
+	if err := p.validateTimeline(sources); err != nil {
+		return nil, nil, err
+	}
+	if len(sources) == 0 {
+		return nil, nil, errors.New("没有可剪辑的素材")
+	}
+	if len(sources) > maxAIClips || (project{Clips: sources}).duration() > 20*time.Minute {
+		return nil, nil, errors.New("AI 粗剪每次支持 40 个以内的片段，合计最多 20 分钟")
+	}
+	var inputs []clipAnalysis
+	signals := 0
+	for i, c := range sources {
+		if progress != nil {
+			if err := progress(fmt.Sprintf("分析素材 %d/%d · %s", i+1, len(sources), p.Media[c.Source].name()), &c); err != nil {
+				return nil, nil, err
+			}
+		}
+		analysis, err := analyzeClip(ctx, ffmpeg, p.Media[c.Source], c, i+1)
+		if err != nil {
+			return nil, nil, err
+		}
+		signals += len(analysis.Silences) + len(analysis.SceneCutsMS)
+		if signals > 300 {
+			return nil, nil, errors.New("检测到的剪辑点过多，请缩短待粗剪的时间线")
+		}
+		inputs = append(inputs, analysis)
+	}
+	return sources, inputs, nil
 }
 
 const editFormat = `{

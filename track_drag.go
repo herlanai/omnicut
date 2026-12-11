@@ -145,6 +145,10 @@ func (e *editor) assetPointer(index int, showAdd bool) func(ui.PointerEvent, ui.
 			}
 			level, target := e.layerTarget(ev.X, ev.Y)
 			if level >= 0 {
+				if e.Media[index].AudioOnly {
+					e.addMusic(index, level, trackTime(target, ev.X, e.duration()))
+					return
+				}
 				previous := e.timelineState()
 				at, err := e.placeClip(clip{Source: index, Out: e.Media[index].Duration}, level, trackTime(target, ev.X, e.duration()))
 				if err != nil {

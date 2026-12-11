@@ -11,6 +11,7 @@ import (
 const maxEditRecords = 50
 
 type editRecord struct {
+	Model, Effort                 string `json:",omitempty"`
 	Started                       time.Time
 	Mode, Backend, Prompt, Status string
 	Summary                       string `json:",omitempty"`

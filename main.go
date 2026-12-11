@@ -25,6 +25,7 @@ const (
 )
 
 type editor struct {
+	titleDraft       *ui.TextBuffer
 	overlaySelection int // 1-based, zero selects the main track
 	trackDrag        *trackDrag
 	assetDrag        *assetDrag
@@ -48,7 +49,7 @@ type editor struct {
 	source                       bool
 	playhead, sourcePosition     time.Duration
 	frame                        image.Image
-	frameCancel                  context.CancelFunc
+	frameCancel, audioCancel     context.CancelFunc
 	frameRequest                 uint64
 	playing                      bool
 	playEpoch                    time.Time
@@ -63,6 +64,7 @@ type editor struct {
 	viewportHeight               float64
 	preferredTimelineHeight      float64
 	exportOpen                   bool
+	chat                         chatState
 	aiOpen                       bool
 	aiPrompt                     *ui.TextBuffer
 	config                       aiSettings
@@ -138,6 +140,7 @@ func main() {
 					return nil
 				},
 				Close: func() {
+					e.pause()
 					if nativeMenu != nil {
 						nativeMenu.close()
 					}
@@ -155,6 +158,9 @@ func main() {
 }
 
 func (e *editor) name() string {
+	if e.Title != "" {
+		return e.Title
+	}
 	if e.path == "" {
 		return "未命名工程"
 	}
@@ -188,7 +194,7 @@ func (e *editor) importMedia() {
 	e.task("请选择要导入的素材…", func(ctx context.Context) (func(), error) {
 		result, err := app.OpenDialog(ctx, omnigo.FileDialogOptions{
 			Parent: "main", ParentDark: dark, Title: "导入素材", ButtonLabel: "导入", Multiple: true,
-			Filters: []omnigo.FileFilter{{MIMETypes: []string{"video/*"}, Extensions: []string{"mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "m2ts", "ts", "mpg", "mpeg", "flv", "wmv", "png", "jpg", "jpeg"}}},
+			Filters: []omnigo.FileFilter{{MIMETypes: []string{"video/*", "audio/*"}, Extensions: append([]string{"mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "m2ts", "ts", "mpg", "mpeg", "flv", "wmv", "png", "jpg", "jpeg"}, musicExtensions...)}},
 		})
 		if err != nil || result.Canceled || len(result.Paths) == 0 {
 			return nil, err
@@ -257,10 +263,11 @@ func (e *editor) importNext(b *importBatch) {
 
 func (e *editor) save() {
 	app, path, snapshot := e.app, e.path, e.project
+	defaultPath := e.name() + "." + projectExtension
 	e.task("正在保存工程…", func(ctx context.Context) (func(), error) {
 		if path == "" {
 			result, err := app.SaveDialog(ctx, omnigo.FileDialogOptions{
-				Title: "保存 omnicut 工程", DefaultPath: "未命名工程.omnicut",
+				Title: "保存 omnicut 工程", DefaultPath: defaultPath,
 				Filters: []omnigo.FileFilter{{Extensions: []string{projectExtension}}},
 			})
 			if err != nil || result.Canceled || len(result.Paths) == 0 {
@@ -343,20 +350,27 @@ func (e *editor) selectMedia(i int) {
 }
 
 func (e *editor) finishEdit(previous []clip, at time.Duration) {
-	e.commitTimeline(timelineState{e.PositionedBase, previous, e.Layers}, at)
+	e.commitTimeline(timelineState{e.MutedLayers, e.PositionedBase, previous, e.Layers}, at)
 }
 func (e *editor) commitTimeline(previous timelineState, at time.Duration) {
+	e.recordTimeline(previous)
+	e.seek(at)
+}
+func (e *editor) recordTimeline(previous timelineState) {
 	if len(e.undo) >= 60 {
 		e.undo = e.undo[1:]
 	}
 	e.undo = append(e.undo, previous)
 	e.redo = nil
 	e.dirty = true
-	e.seek(at)
 }
 
 func (e *editor) addMedia(index int) {
 	if e.busy {
+		return
+	}
+	if index >= 0 && index < len(e.Media) && e.Media[index].AudioOnly {
+		e.addMusic(index, len(e.Layers)+1, e.playhead)
 		return
 	}
 	if e.firstLevel() == 1 && index >= 0 && index < len(e.Media) {
@@ -461,6 +475,7 @@ func (e *editor) history(from, to *[]timelineState) {
 	}
 	last := len(*from) - 1
 	*to = append(*to, e.timelineState())
+	e.MutedLayers = (*from)[last].muted
 	e.PositionedBase = (*from)[last].positionedBase
 	e.Clips, e.Layers = (*from)[last].main, (*from)[last].layers
 	(*from)[last] = timelineState{}
@@ -470,6 +485,10 @@ func (e *editor) history(from, to *[]timelineState) {
 }
 
 func (e *editor) pause() {
+	if e.audioCancel != nil {
+		e.audioCancel()
+		e.audioCancel = nil
+	}
 	e.playing = false
 	e.frameRequest++
 	if e.frameCancel != nil {
@@ -518,6 +537,7 @@ func (e *editor) togglePlayback() {
 	e.overlaySelection = 0
 	e.playing = true
 	e.playEpoch = time.Now().Add(-*position)
+	e.startPreviewAudio(*position)
 	e.updatePreview(true)
 }
 
@@ -552,6 +572,9 @@ func (e *editor) updatePreview(next bool) {
 			if i := l.at(at); i >= 0 {
 				o := l[i]
 				m := e.Media[o.Clip.Source]
+				if m.AudioOnly {
+					continue
+				}
 				if !m.Still && m.Path != "" {
 					videos = append(videos, layerFrame{m.Path, o.Clip.In + (at - o.Start), len(e.overlayFrames)})
 				}
@@ -562,7 +585,7 @@ func (e *editor) updatePreview(next bool) {
 	if !next || previous != c.Source || m.Still {
 		e.frame = m.Poster
 	}
-	needBase := m.Path != "" && !m.Still
+	needBase := m.Path != "" && !m.Still && !m.AudioOnly
 	needOverlay := len(videos) > 0
 	if !next && !needBase && !needOverlay {
 		return
@@ -587,7 +610,7 @@ func (e *editor) updatePreview(next bool) {
 			}
 		}
 		if next {
-			timer := time.NewTimer(max(0, 160*time.Millisecond-time.Since(start)))
+			timer := time.NewTimer(max(0, time.Second/15-time.Since(start)))
 			defer timer.Stop()
 			select {
 			case <-timer.C:
@@ -613,7 +636,7 @@ func (e *editor) updatePreview(next bool) {
 				if *cursor < length {
 					e.updatePreview(true)
 				} else {
-					e.playing = false
+					e.pause()
 				}
 			}
 		}

@@ -8,26 +8,23 @@ type dividerDrag struct {
 }
 
 func (e *editor) workbench(height float64) *ui.Element {
-	const minLibrary, minInspector, minPreview = 224, 144, 384
+	const minLibrary, minInspector, minPreview = 224, 268, 384
 	if e.libraryWidth == 0 {
-		e.libraryWidth, e.inspectorWidth = 350, 174
+		e.libraryWidth, e.inspectorWidth = 336, 316
 	}
 	width := e.viewportWidth
 	if width == 0 {
 		width = 1220
 	}
-	space := width - 2*workspacePadding - workspaceGap - minPreview
-	left := 0.0
-	var panes []*ui.Element
-	if !e.libraryCollapsed {
-		space -= workspaceGap
-		left = max(minLibrary, min(e.libraryWidth, space-minInspector))
-	}
+	// Keep the chat pane stationary when the media library is toggled.
+	space := width - 2*workspacePadding - 2*workspaceGap - minPreview
+	left := max(minLibrary, min(e.libraryWidth, space-minInspector))
 	right := max(minInspector, min(e.inspectorWidth, space-left))
+	var panes []*ui.Element
 	if !e.libraryCollapsed {
 		panes = append(panes, e.library().Width(left).Height(height), e.divider("library-split/divider", "调整素材区宽度", height, false, &e.libraryWidth, left, minLibrary, space-right, 1))
 	}
-	panes = append(panes, e.preview().Grow(1).Height(height), e.divider("inspector-split/divider", "调整属性区宽度", height, false, &e.inspectorWidth, right, minInspector, space-left, -1), e.inspector().Width(right).Height(height))
+	panes = append(panes, e.preview().Grow(1).Height(height), e.divider("inspector-split/divider", "调整 AI 对话区宽度", height, false, &e.inspectorWidth, right, minInspector, space-left, -1), e.inspector().Width(right).Height(height))
 	return ui.Row("workbench", panes...).Height(height).Gap(0)
 }
 

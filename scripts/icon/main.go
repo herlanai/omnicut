@@ -1,13 +1,14 @@
-// Command icon packs the application artwork into a multi-resolution macOS icon.
+// Command icon builds a standard macOS iconset and packages it with iconutil.
 package main
 
 import (
-	"bytes"
-	"encoding/binary"
+	"fmt"
 	"image"
 	"image/png"
 	"log"
 	"os"
+	"os/exec"
+	"path/filepath"
 
 	"golang.org/x/image/draw"
 )
@@ -16,40 +17,57 @@ func main() {
 	if len(os.Args) != 3 {
 		log.Fatal("usage: icon input.png output.icns")
 	}
-	input, err := os.Open(os.Args[1])
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer input.Close()
-	source, err := png.Decode(input)
-	if err != nil {
-		log.Fatal(err)
-	}
-	var entries bytes.Buffer
-	for _, format := range []struct {
-		kind string
-		size int
-	}{
-		{"icp4", 16}, {"icp5", 32}, {"icp6", 64}, {"ic07", 128},
-		{"ic08", 256}, {"ic09", 512}, {"ic10", 1024},
-	} {
-		frame := image.NewNRGBA(image.Rect(0, 0, format.size, format.size))
-		draw.CatmullRom.Scale(frame, frame.Bounds(), source, source.Bounds(), draw.Src, nil)
-		var data bytes.Buffer
-		if err := png.Encode(&data, frame); err != nil {
-			log.Fatal(err)
-		}
-		writeBlock(&entries, format.kind, data.Bytes())
-	}
-	var output bytes.Buffer
-	writeBlock(&output, "icns", entries.Bytes())
-	if err := os.WriteFile(os.Args[2], output.Bytes(), 0644); err != nil {
+	if err := buildIcon(os.Args[1], os.Args[2]); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func writeBlock(output *bytes.Buffer, kind string, payload []byte) {
-	output.WriteString(kind)
-	output.Write(binary.BigEndian.AppendUint32(nil, uint32(len(payload)+8)))
-	output.Write(payload)
+func buildIcon(inputPath, outputPath string) error {
+	input, err := os.Open(inputPath)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	source, err := png.Decode(input)
+	if err != nil {
+		return err
+	}
+	if source.Bounds().Size() != image.Pt(1024, 1024) {
+		return fmt.Errorf("expected a 1024 × 1024 icon, got %v", source.Bounds().Size())
+	}
+	dir, err := os.MkdirTemp("", "omnicut-icon-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	set := filepath.Join(dir, "omnicut.iconset")
+	if err := os.Mkdir(set, 0755); err != nil {
+		return err
+	}
+	for _, points := range []int{16, 32, 128, 256, 512} {
+		for scale, suffix := range []string{"", "@2x"} {
+			size := points * (scale + 1)
+			name := fmt.Sprintf("icon_%dx%d%s.png", points, points, suffix)
+			if err := writeIcon(filepath.Join(set, name), source, size); err != nil {
+				return err
+			}
+		}
+	}
+	cmd := exec.Command("/usr/bin/iconutil", "-c", "icns", set, "-o", outputPath)
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
+func writeIcon(path string, source image.Image, size int) error {
+	frame := image.NewNRGBA(image.Rect(0, 0, size, size))
+	draw.CatmullRom.Scale(frame, frame.Bounds(), source, source.Bounds(), draw.Src, nil)
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := png.Encode(file, frame); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
 }

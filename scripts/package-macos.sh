@@ -11,7 +11,10 @@ contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$contents/MacOS/omnicut" .
 
-go run ./scripts/icon assets/icon.png "$contents/Resources/AppIcon.icns"
+# Give changed artwork a new resource URL so Finder can distinguish builds.
+icon_hash=$(shasum -a 256 assets/icon.png | cut -c1-12)
+icon_file="omnicut-$icon_hash.icns"
+go run ./scripts/icon assets/icon.png "$contents/Resources/$icon_file"
 cp -R licenses "$contents/Resources/"
 
 # Pin the self-contained arm64 executable so Finder launches need no system FFmpeg.
@@ -35,15 +38,15 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>omnicut</string>
 <key>CFBundleDisplayName</key><string>omnicut</string>
 <key>CFBundleExecutable</key><string>omnicut</string>
-<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.1</string>
-<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>0.3.3</string>
+<key>CFBundleVersion</key><string>11</string>
 <key>NSCameraUsageDescription</key><string>在录屏右下角叠加摄像头画面。</string>
 <key>NSMicrophoneUsageDescription</key><string>录制视频讲解的麦克风旁白。</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+plutil -insert CFBundleIconFile -string "$icon_file" "$contents/Info.plist"
 cp "$contents/Info.plist" "$staging/recorder.plist"
 plutil -replace CFBundleIdentifier -string com.herlanai.omnicut.recorder "$staging/recorder.plist"
 plutil -replace CFBundleExecutable -string omnicut-recorder "$staging/recorder.plist"

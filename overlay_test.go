@@ -235,7 +235,7 @@ func TestPlayheadSpansBothLayers(t *testing.T) {
 	}
 	x := int(top.X + top.W/2)
 	for y := int(top.Y) + 1; y < int(bottom.Y+bottom.H)-1; y++ {
-		if color.NRGBAModel.Convert(f.At(x, y)) != mint {
+		if color.NRGBAModel.Convert(f.At(x, y)) != playheadColor {
 			t.Fatalf("playhead interrupted at %d: top=%+v bottom=%+v pixel=%v", y, top, bottom, f.At(x, y))
 		}
 	}
@@ -315,5 +315,38 @@ func TestDeleteLayerKeepsOtherClipsAtTheirTimes(t *testing.T) {
 	e.history(&e.redo, &e.undo)
 	if len(e.Clips) != 0 || e.firstLevel() != 1 {
 		t.Fatal("redo did not delete the base")
+	}
+}
+
+func TestLayerMusicControls(t *testing.T) {
+	e := editor{viewportHeight: 750, project: project{
+		Media:  []media{{Still: true, Duration: time.Second}, {Audio: true, AudioOnly: true, Duration: time.Second}},
+		Clips:  []clip{{Out: time.Second}},
+		Layers: []videoLayer{{{Clip: clip{Source: 1, Out: time.Second}}}},
+	}}
+	s, err := ui.NewSurface(1220, 750, editorTheme())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for level := 0; level <= 1; level++ {
+		if err := s.Mount(e.view()); err != nil {
+			t.Fatal(err)
+		}
+		id := layerID(level)
+		speaker, ok := s.Bounds(id + "-mute")
+		music, found := s.Bounds(id + "-music")
+		track, _ := s.Bounds(id)
+		if !ok || !found || speaker.X+speaker.W > music.X || music.X+music.W > track.X || music.Y != speaker.Y {
+			t.Fatalf("layer %d controls: %+v %+v %+v", level, speaker, music, track)
+		}
+		for _, kind := range []string{"down", "up"} {
+			if err := s.Pointer(ui.PointerEvent{Kind: kind, X: speaker.X + speaker.W/2, Y: speaker.Y + speaker.H/2}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !e.MutedLayers[level] || len(e.MutedLayers) != level+1 {
+			t.Fatal(e.MutedLayers)
+		}
 	}
 }

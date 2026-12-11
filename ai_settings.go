@@ -24,6 +24,16 @@ func loadAISettings() (aiSettings, error) {
 	if err != nil {
 		return defaults, err
 	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		dirs := agentDirs()
+		for _, id := range []string{"codex", "codebuddy", "claude"} {
+			s := defaults
+			s.Backend = id
+			if _, err := agentBinary(s.command(), dirs); err == nil {
+				return s, nil
+			}
+		}
+	}
 	return readSettingsFile(path)
 }
 
@@ -60,15 +70,15 @@ func (s aiSettings) save(path string) error {
 }
 
 type settingsForm struct {
-	section                                      string
-	selected                                     string
-	buddy, pi, piModel, dshModel, ollama, apiKey *ui.TextBuffer
-	cameraShape                                  string
-	clearKey, mouseRay, clickZoom                bool
-	message                                      string
+	section                                                     string
+	selected                                                    string
+	codex, claude, buddy, pi, piModel, dshModel, ollama, apiKey *ui.TextBuffer
+	cameraShape                                                 string
+	clearKey, mouseRay, clickZoom                               bool
+	message                                                     string
 }
 
-var backendOptions = []ui.Option{{ID: "ollama", Label: "Ollama"}, {ID: "codebuddy", Label: "CodeBuddy CLI"}, {ID: "pi", Label: "Pi Agent"}, {ID: "dsh-go", Label: "dsh-go"}}
+var backendOptions = []ui.Option{{ID: "codex", Label: "Codex"}, {ID: "codebuddy", Label: "CodeBuddy"}, {ID: "claude", Label: "Claude Code"}, {ID: "ollama", Label: "Ollama"}, {ID: "pi", Label: "Pi Agent"}, {ID: "dsh-go", Label: "dsh-go"}}
 
 func (e *editor) openSettings() {
 	s := e.config
@@ -76,7 +86,7 @@ func (e *editor) openSettings() {
 		s = defaultSettings()
 	}
 	e.pause()
-	e.form = &settingsForm{section: "ai", cameraShape: s.CameraShape, mouseRay: s.MouseRay, clickZoom: s.ClickZoom, selected: s.Backend, buddy: ui.NewTextBuffer(s.CodeBuddyPath), pi: ui.NewTextBuffer(s.PiPath), piModel: ui.NewTextBuffer(s.PiModel), dshModel: ui.NewTextBuffer(s.DSHModel), ollama: ui.NewTextBuffer(s.OllamaModel), apiKey: ui.NewTextBuffer("")}
+	e.form = &settingsForm{section: "ai", cameraShape: s.CameraShape, mouseRay: s.MouseRay, clickZoom: s.ClickZoom, selected: s.Backend, codex: ui.NewTextBuffer(s.CodexPath), claude: ui.NewTextBuffer(s.ClaudePath), buddy: ui.NewTextBuffer(s.CodeBuddyPath), pi: ui.NewTextBuffer(s.PiPath), piModel: ui.NewTextBuffer(s.PiModel), dshModel: ui.NewTextBuffer(s.DSHModel), ollama: ui.NewTextBuffer(s.OllamaModel), apiKey: ui.NewTextBuffer("")}
 }
 func (e *editor) settingsDialog() *ui.Element {
 	f := e.form
@@ -91,13 +101,17 @@ func (e *editor) settingsDialog() *ui.Element {
 		}
 		buttons = append(buttons, button)
 	}
-	controls := []*ui.Element{title("settings-ai-heading", "粗剪后端"), ui.Row("backends", buttons...).Gap(5)}
+	controls := []*ui.Element{title("settings-ai-heading", "剪辑助手"), ui.Row("backends", buttons[:3]...).Gap(5), ui.Row("other-backends", buttons[3:]...).Gap(5)}
 	field := func(id, name string, value *ui.TextBuffer) {
 		controls = append(controls, label(id+"-label", name), ui.Input(id, name, value))
 	}
 	switch f.selected {
 	case "ollama":
 		field("ollama-model", "本机 Ollama 模型", f.ollama)
+	case "codex":
+		field("codex-path", "Codex 命令或绝对路径", f.codex)
+	case "claude":
+		field("claude-path", "Claude Code 命令或绝对路径", f.claude)
 	case "codebuddy":
 		field("buddy-path", "CodeBuddy CLI 命令或绝对路径", f.buddy)
 	case "pi":
@@ -122,8 +136,8 @@ func (e *editor) settingsDialog() *ui.Element {
 		}
 		controls = append(controls, label("ai-key-hint", hint))
 	}
-	if f.selected == "codebuddy" {
-		controls = append(controls, label("buddy-login", "使用 CodeBuddy CLI 当前登录的账号和模型。"))
+	if f.selected == "codex" || f.selected == "claude" || f.selected == "codebuddy" {
+		controls = append(controls, label("buddy-login", "使用本机 CLI 已登录的账号和模型，可能调用云端服务。"))
 	}
 	menu := ui.Sidebar("settings-menu", f.section, []ui.NavigationItem{
 		{ID: "ai", Label: "AI 设置", Action: func() { f.section = "ai" }},
@@ -148,7 +162,7 @@ func (e *editor) settingsDialog() *ui.Element {
 	}
 	controls = append(controls, ui.Row("settings-actions", spacer("settings-action-space"), action("settings-cancel", "取消", 75, false, close).Variant(ui.Secondary), action("settings-save", "保存设置", 100, false, func() {
 		val := func(b *ui.TextBuffer) string { return strings.TrimSpace(b.String()) }
-		s := aiSettings{CameraShape: f.cameraShape, MouseRay: f.mouseRay, ClickZoom: f.clickZoom, Backend: f.selected, PiPath: val(f.pi), CodeBuddyPath: val(f.buddy), PiModel: val(f.piModel), DSHModel: val(f.dshModel), OllamaModel: val(f.ollama), DeepSeekKey: e.config.DeepSeekKey, KeyFile: e.config.KeyFile}
+		s := aiSettings{Models: e.config.Models, CameraShape: f.cameraShape, MouseRay: f.mouseRay, ClickZoom: f.clickZoom, Backend: f.selected, CodexPath: val(f.codex), ClaudePath: val(f.claude), PiPath: val(f.pi), CodeBuddyPath: val(f.buddy), PiModel: val(f.piModel), DSHModel: val(f.dshModel), OllamaModel: val(f.ollama), DeepSeekKey: e.config.DeepSeekKey, KeyFile: e.config.KeyFile}
 		if key := val(f.apiKey); key != "" || f.clearKey {
 			s.DeepSeekKey = key
 			s.KeyFile = ""
@@ -162,6 +176,9 @@ func (e *editor) settingsDialog() *ui.Element {
 			return
 		}
 		e.config = s
+		e.chat.provider = ""
+		e.chat.menu = ui.MenuState{}
+		e.chat.available = nil
 		e.status = "设置已保存"
 		close()
 	})))
