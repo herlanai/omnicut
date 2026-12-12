@@ -39,8 +39,8 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>omnicut</string>
 <key>CFBundleExecutable</key><string>omnicut</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.4.1</string>
-<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleShortVersionString</key><string>0.5.0</string>
+<key>CFBundleVersion</key><string>14</string>
 <key>NSCameraUsageDescription</key><string>在录屏右下角叠加摄像头画面。</string>
 <key>NSMicrophoneUsageDescription</key><string>录制视频讲解的麦克风旁白。</string>
 <key>NSHighResolutionCapable</key><true/>

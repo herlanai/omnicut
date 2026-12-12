@@ -72,3 +72,12 @@ func TestCanvasOutputDimensions(t *testing.T) {
 		}
 	}
 }
+
+func TestNewProjectPortrait(t *testing.T) {
+	e := editor{project: project{CanvasRatio: "1:1"}, asset: -1, selection: -1}
+	e.newProject()
+	size := export1080p.forCanvas(e.canvasRatio())
+	if e.CanvasRatio != "9:16" || size.width != 1080 || size.height != 1920 {
+		t.Fatal(e.projectFormat())
+	}
+}

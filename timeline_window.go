@@ -83,7 +83,8 @@ func (e *editor) timeRuler(w timeWindow, total time.Duration) *ui.Element {
 			}
 			x := w.x(r, at)
 			if at%step == 0 {
-				if x+80 < r.X+r.W {
+				head := w.x(r, e.playhead)
+				if x+80 < r.X+r.W && (total == 0 || e.source || head < r.X+trackInset || head > r.X+r.W-trackInset || x+78 < head-40 || x > head+40) {
 					p.StyledText(x+2, r.Y+13, timecode(at), ui.TextSpan{}, 11, muted)
 				}
 				p.Line(x, r.Y+17, x, r.Y+r.H, 1, muted)
@@ -111,4 +112,36 @@ func (e *editor) timeRuler(w timeWindow, total time.Duration) *ui.Element {
 		})
 	}
 	return ticks
+}
+
+// Snap in screen space so the tolerance stays constant at every zoom level.
+func (e *editor) snapStart(r ui.Rect, at, length time.Duration, from, index int) time.Duration {
+	if !e.snapEnabled || r.W <= 2*trackInset {
+		return at
+	}
+	tolerance := time.Duration(7 * float64(e.windowFor(e.duration()).span) / (r.W - 2*trackInset))
+	best := at
+	consider := func(edge time.Duration) {
+		for _, start := range []time.Duration{edge, edge - length} {
+			if start >= 0 && (start-at).Abs() < tolerance {
+				best = start
+				tolerance = (start - at).Abs()
+			}
+		}
+	}
+	consider(0)
+	pos := time.Duration(0)
+	for _, c := range e.Clips {
+		pos += c.length()
+		consider(pos)
+	}
+	for level, l := range e.Layers {
+		for i, o := range l {
+			if from != level+1 || index != i {
+				consider(o.Start)
+				consider(o.end())
+			}
+		}
+	}
+	return best
 }

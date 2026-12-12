@@ -123,46 +123,6 @@ func (e *editor) projectPanel() *ui.Element {
 	return panelBox("inspector", header, ui.ScrollArea("project-info", &e.projectScroll, rows...).Gap(6).Height(1).Grow(1).AutoHideScrollbars(true))
 }
 
-func (e *editor) openCommands() { e.commandQuery = ui.NewTextBuffer("") }
-func (e *editor) commandsDialog() *ui.Element {
-	if e.commandQuery == nil {
-		return appDialog("commands-dialog", "搜索操作", false, nil)
-	}
-	close := func() { e.commandQuery = nil }
-	q := strings.TrimSpace(e.commandQuery.String())
-	var results []*ui.Element
-	var first func()
-	for i, cmd := range []struct {
-		name    string
-		run     func()
-		enabled bool
-	}{
-		{"导入素材", e.importMedia, true}, {"修改工程名称", e.editTitle, true}, {"添加图层", e.addLayer, true},
-		{"添加音乐", func() { e.chooseMusic(len(e.Layers) + 1) }, true},
-		{"自动字幕与配音", e.openCaptions, len(e.Clips) > 0}, {"移除主轨静音", e.cutPauses, len(e.Clips) > 0 && e.ffmpeg != ""},
-		{"AI 剪辑", func() { e.projectTab = false; e.rightHidden = false }, true}, {"项目设置 · 画幅与帧率", func() { e.projectTab = true; e.rightHidden = false }, true},
-		{"导出视频或音频", func() { e.exportOpen = true }, e.duration() > 0 && e.ffmpeg != ""},
-	} {
-		if !strings.Contains(strings.ToLower(cmd.name), strings.ToLower(q)) {
-			continue
-		}
-		run := func() { close(); cmd.run() }
-		if first == nil && cmd.enabled {
-			first = run
-		}
-		results = append(results, action(fmt.Sprintf("command-%d", i), cmd.name, 0, !cmd.enabled, run).Variant(ui.Ghost).Height(28))
-	}
-	if len(results) == 0 {
-		results = append(results, label("commands-empty", "未找到匹配的操作"))
-	}
-	input := ui.Input("command-query", "搜索操作", e.commandQuery).Placeholder("搜索操作…").OnSubmit(func() {
-		if first != nil {
-			first()
-		}
-	})
-	return appDialog("commands-dialog", "搜索操作", true, close, append([]*ui.Element{input}, results...)...).Width(380).AutoFocus("command-query")
-}
-
 func removePauses(c clip, pauses []cutRange) []clip {
 	const margin = 100 * time.Millisecond
 	start := c.In

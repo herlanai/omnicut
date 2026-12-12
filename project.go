@@ -40,6 +40,8 @@ var canvasRatios = []aspectRatio{
 	{"1:1", 1, 1},
 }
 
+func newProject() project { return project{CanvasRatio: "9:16"} }
+
 // A missing ratio is the landscape canvas used by existing projects.
 func (p project) canvasRatio() aspectRatio {
 	for _, ratio := range canvasRatios {

@@ -25,14 +25,15 @@ const (
 )
 
 type editor struct {
-	zoom                     float64
-	windowStart              time.Duration
-	textDraft                *textDraft
-	scrubbing                bool
-	projectTab, rightHidden  bool
-	mediaKind                string
-	mediaQuery, commandQuery *ui.TextBuffer
-	projectScroll            ui.ScrollState
+	snapEnabled             bool
+	zoom                    float64
+	windowStart             time.Duration
+	textDraft               *textDraft
+	scrubbing               bool
+	projectTab, rightHidden bool
+	mediaKind               string
+	mediaQuery              *ui.TextBuffer
+	projectScroll           ui.ScrollState
 
 	titleDraft       *ui.TextBuffer
 	overlaySelection int // 1-based, zero selects the main track
@@ -95,7 +96,8 @@ func main() {
 		GoWindow: func(env omnigo.WindowEnvironment) (omnigo.ContentWindowOptions, error) {
 			ctx, cancel := context.WithCancel(context.Background())
 			e := &editor{
-				app: app, env: env, ctx: ctx, ffmpeg: findFFmpeg(), projectTab: true,
+				project: newProject(),
+				app:     app, env: env, ctx: ctx, ffmpeg: findFFmpeg(), projectTab: true,
 				asset: -1, selection: -1, status: "就绪",
 			}
 			settings, settingsErr := loadAISettings()

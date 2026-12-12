@@ -11,7 +11,7 @@ type statusMenuState struct{ locked, canRecord, canStop, canSave bool }
 
 func (e *editor) statusMenuState() statusMenuState {
 	return statusMenuState{
-		locked:  e.textDraft != nil || e.commandQuery != nil || e.busy || e.titleDraft != nil || e.form != nil || e.recordDialogOpen || e.exportOpen || e.aiOpen || e.captionForm != nil,
+		locked:  e.textDraft != nil || e.busy || e.titleDraft != nil || e.form != nil || e.recordDialogOpen || e.exportOpen || e.aiOpen || e.captionForm != nil,
 		canSave: e.dirty, canRecord: e.ffmpeg != "", canStop: e.recording != nil && !e.recording.stopping,
 	}
 }
@@ -118,7 +118,7 @@ func (e *editor) replaceProject(p project, path string) {
 }
 
 func (e *editor) newProject() {
-	reset := func() { e.replaceProject(project{}, ""); e.status = "已新建工程" }
+	reset := func() { e.replaceProject(newProject(), ""); e.status = "已新建工程" }
 	if !e.dirty {
 		reset()
 		return

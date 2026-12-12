@@ -105,23 +105,3 @@ func (e *editor) captionsDialog() *ui.Element {
 			action("caption-update", "更新已有字幕", 134, e.busy || len(e.Captions.Cues) == 0, func() { e.generateCaptions(false) }).Variant(ui.Secondary),
 		)).Width(460)
 }
-
-func (e *editor) activeCaption() string {
-	source, at := e.asset, e.sourcePosition
-	if !e.source {
-		index, offset := e.clipAt(e.playhead)
-		if index < 0 {
-			return ""
-		}
-		clip := e.Clips[index]
-		source, at = clip.Source, clip.In+offset
-	}
-	i := e.Captions.from(source, at)
-	if i < len(e.Captions.Cues) {
-		c := e.Captions.Cues[i]
-		if c.Source == source && at >= c.Start && at < c.End {
-			return c.display()
-		}
-	}
-	return ""
-}

@@ -66,10 +66,11 @@ func TestStudioControls(t *testing.T) {
 	if _, ok := s.Bounds("inspector"); ok {
 		t.Fatal("sidebar still visible")
 	}
-	click("commands")
-	e.commandQuery.Set("画幅")
-	mount()
-	click("command-7")
+	if _, ok := s.Bounds("commands"); ok {
+		t.Fatal("unexpected search button in title bar")
+	}
+	click("toggle-right")
+	click("project-tab")
 	if !e.projectTab || e.rightHidden {
 		t.Fatal("project panel missing")
 	}

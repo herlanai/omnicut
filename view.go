@@ -144,7 +144,6 @@ func (e *editor) view() *ui.Element {
 			ui.Button("project-name", name, e.editTitle).Label("修改工程名称 · "+e.name()).Variant(ui.Ghost).Height(headerControlHeight).FontWeight(600).Disabled(e.busy),
 			spacer("title-after"),
 		).Grow(1).Height(headerControlHeight),
-		titleBarIcon("commands", "搜索操作", "search", e.openCommands).Disabled(e.busy),
 		titleBarIcon("open-settings", "设置", "sliders-horizontal", e.openSettings).Disabled(e.busy),
 		titleBarIcon("open-project", "打开工程", "folder-open", e.open).Disabled(e.busy),
 		titleBarIcon("save-project", "保存", "save", e.save).Disabled(e.busy || !e.dirty),
@@ -168,7 +167,7 @@ func (e *editor) view() *ui.Element {
 		label("status", shortName(e.status, 105)).Grow(1),
 		label("status-format", e.projectFormat()).Width(200),
 	).Height(statusHeight)
-	root := ui.Column("workspace", titleBar, editingArea, status, e.textDialog(), e.commandsDialog(), e.titleDialog(), e.exportDialog(), e.aiDialog(), e.editHistoryDialog(), e.settingsDialog(), e.captionsDialog(), e.recordingDialog()).Padding(workspacePadding).Gap(workspaceGap)
+	root := ui.Column("workspace", titleBar, editingArea, status, e.textDialog(), e.titleDialog(), e.exportDialog(), e.aiDialog(), e.editHistoryDialog(), e.settingsDialog(), e.captionsDialog(), e.recordingDialog()).Padding(workspacePadding).Gap(workspaceGap)
 	return backgroundOf(root, background, 0)
 }
 
@@ -414,6 +413,16 @@ func (e *editor) timeline(height float64) *ui.Element {
 		e.revealTime(e.playhead)
 	}
 	w := e.windowFor(total)
+	command := func(id, text, icon string, width float64, disabled bool, run func()) *ui.Element {
+		if e.viewportWidth > 0 && e.viewportWidth < 1080 {
+			return action(id, text, width-30, disabled, run).Variant(ui.Ghost).FontSize(12)
+		}
+		return ui.MenuButton(id, text, lucide.Must(icon), run).Width(width).Height(32).FontSize(12).Disabled(disabled)
+	}
+	magnet := icon("snap", "吸附片段边缘", "magnet", false, func() { e.snapEnabled = !e.snapEnabled })
+	if e.snapEnabled {
+		magnet.Variant(ui.Primary)
+	}
 	toolbar := ui.Row("timeline-toolbar",
 		tool("ai-edit", "AI 粗剪", "sparkles", e.busy || e.ffmpeg == "" || len(e.Media) == 0, e.openAI),
 		tool("add-layer", "添加图层", "plus", e.busy, e.addLayer),
@@ -427,10 +436,12 @@ func (e *editor) timeline(height float64) *ui.Element {
 		tool("move-left", "片段前移", "arrow-left", e.busy || selected <= 0, func() { e.move(-1) }),
 		tool("move-right", "片段后移", "arrow-right", e.busy || selected < 0 || selected+1 >= count, func() { e.move(1) }),
 		withHint("clip-tools/trigger", "片段工具", editMenu),
-		action("add-caption", "T  添加字幕", 86, e.busy || len(e.Clips) == 0, func() { e.editCue(e.playhead) }).Variant(ui.Ghost),
-		action("open-captions", "自动字幕", 76, e.busy || len(e.Clips) == 0, e.openCaptions).Variant(ui.Secondary),
-		action("cut-pauses", "移除静音", 76, e.busy || len(e.Clips) == 0 || e.ffmpeg == "", e.cutPauses).Variant(ui.Secondary),
-		action("add-music", "＋ 音乐", 68, e.busy, func() { e.chooseMusic(len(e.Layers) + 1) }).Variant(ui.Secondary), spacer("timeline-space"), tool("zoom-fit", "适应全部片段", "scan", e.zoom == 0, func() { e.zoomTo(0) }),
+		command("add-caption", "添加字幕", "type", 106, e.busy || len(e.Clips) == 0, func() { e.editCue(e.playhead) }),
+		command("open-captions", "自动字幕", "captions", 106, e.busy || len(e.Clips) == 0, e.openCaptions),
+		command("cut-pauses", "移除静音", "audio-lines", 106, e.busy || len(e.Clips) == 0 || e.ffmpeg == "", e.cutPauses),
+		command("add-music", "音乐", "music", 82, e.busy, func() { e.chooseMusic(len(e.Layers) + 1) }),
+		spacer("timeline-space"), withHint("snap", "吸附片段边缘", magnet),
+		tool("zoom-fit", "适应全部片段", "scan", e.zoom == 0, func() { e.zoomTo(0) }),
 		tool("zoom-out", "缩小轨道", "zoom-out", e.zoom <= 0, func() { e.zoomTo(e.zoom - 1) }),
 		ui.Slider("timeline-zoom", "轨道缩放", e.zoom, 0, maxZoom, .1, e.zoomTo).Width(88).Height(32),
 		tool("zoom-in", "放大轨道", "zoom-in", e.zoom >= maxZoom, func() { e.zoomTo(e.zoom + 1) }),
@@ -533,7 +544,7 @@ func (e *editor) timeline(height float64) *ui.Element {
 	}
 	trackSpace := height - timelineHeight + mainTrackHeight
 	list := ui.ScrollArea("video-layers", &e.layerScroll, rows...).Gap(0).Height(trackSpace).OverlayScrollbars(true)
-	drop := ui.Row("new-layer-drop", label("new-layer-hint", "拖到这里新建图层").Grow(1)).Height(20)
+	drop := ui.Row("new-layer-drop", label("new-layer-hint", "拖到这里新建图层").Width(headerWidth), ui.Canvas("layer-guide", "", func(p *ui.Painter, r ui.Rect) { drawHead(p, r) }).Grow(1).Height(20)).Height(20)
 	var nav *ui.Element
 	if e.zoom > 0 && total > w.span {
 		nav = ui.Slider("timeline-pan", "平移时间线", w.start.Seconds(), 0, (total - w.span).Seconds(), max(.000001, (total-w.span).Seconds()/2000), func(v float64) { e.windowStart = time.Duration(v * float64(time.Second)) }).Grow(1).Height(18)

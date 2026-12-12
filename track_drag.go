@@ -86,6 +86,15 @@ func (e *editor) trackPointer(level int) func(ui.PointerEvent, ui.Rect) {
 				d.target = to
 			}
 			d.dropAt = max(0, at-d.offset)
+			if to > 0 && d.index >= 0 {
+				var length time.Duration
+				if level == 0 {
+					length = e.Clips[d.index].length()
+				} else {
+					length = e.Layers[level-1][d.index].Clip.length()
+				}
+				d.dropAt = e.snapStart(r, d.dropAt, length, level, d.index)
+			}
 			if ev.Kind == "move" {
 				if level == 0 && !cross && r.Contains(ev.X, ev.Y) && at != e.playhead {
 					e.seek(at)
@@ -97,7 +106,7 @@ func (e *editor) trackPointer(level int) func(ui.PointerEvent, ui.Rect) {
 			}
 			start := at
 			if to > 0 {
-				start = max(0, at-d.offset)
+				start = d.dropAt
 			}
 			previous := e.timelineState()
 			position, err := e.dropClip(level, d.index, to, start)
@@ -146,12 +155,16 @@ func (e *editor) assetPointer(index int, showAdd bool) func(ui.PointerEvent, ui.
 			}
 			level, target := e.layerTarget(ev.X, ev.Y)
 			if level >= 0 {
+				at := e.windowFor(e.duration()).at(target, ev.X)
+				if level > 0 {
+					at = e.snapStart(target, at, e.Media[index].Duration, -1, -1)
+				}
 				if e.Media[index].AudioOnly {
-					e.addMusic(index, level, e.windowFor(e.duration()).at(target, ev.X))
+					e.addMusic(index, level, at)
 					return
 				}
 				previous := e.timelineState()
-				at, err := e.placeClip(clip{Source: index, Out: e.Media[index].Duration}, level, e.windowFor(e.duration()).at(target, ev.X))
+				at, err := e.placeClip(clip{Source: index, Out: e.Media[index].Duration}, level, at)
 				if err != nil {
 					e.status = err.Error()
 					return

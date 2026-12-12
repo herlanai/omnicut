@@ -4,12 +4,13 @@ go 1.26.6
 
 require (
 	github.com/ebitengine/purego v0.11.1
-	github.com/herlanai/omnigo v0.1.15
+	github.com/herlanai/omnigo v0.1.16
 	golang.org/x/image v0.47.0
 )
 
 require (
 	github.com/herlanai/omnix v0.1.5 // indirect
+	github.com/jezek/xgb v1.1.1 // indirect
 	github.com/liustack/sqlite v0.1.7 // indirect
 	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c // indirect
 	github.com/srwiley/rasterx v0.0.0-20210519020934-456a8d69b780 // indirect
