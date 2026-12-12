@@ -4,7 +4,7 @@ omnicut 是面向 macOS Apple Silicon 的原生视频剪辑应用。窗口由 Om
 
 ## 运行
 
-需要 Go 1.26.6 或更新版本。源码使用 OmniGo `v0.1.13`。使用相邻的 OmniGo 源码副本时，可在 omnicut 根目录建立本地工作区：
+需要 Go 1.26.6 或更新版本。源码使用 OmniGo `v0.1.14`。使用相邻的 OmniGo 源码副本时，可在 omnicut 根目录建立本地工作区：
 
 ```sh
 go work init .
