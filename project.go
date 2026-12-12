@@ -51,6 +51,7 @@ func (p project) canvasRatio() aspectRatio {
 }
 
 type project struct {
+	FPS            int
 	Title          string
 	MutedLayers    map[int]bool
 	PositionedBase bool

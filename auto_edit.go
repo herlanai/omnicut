@@ -24,6 +24,7 @@ func (e *editor) startAutoEdit(config aiSettings, prompt string) {
 	snapshot, ffmpeg := e.project, e.ffmpeg
 	ctx, cancel := context.WithTimeout(e.ctx, 5*time.Minute)
 	r := &autoEditRun{record: editRecord{Started: time.Now(), Mode: "自动剪辑", Backend: config.Backend, Prompt: prompt}, previous: e.Clips, source: e.source, asset: e.asset, selection: e.selection, playhead: e.playhead, sourcePosition: e.sourcePosition, frame: e.frame, cancel: cancel}
+	e.rightHidden = false
 	e.autoEdit, e.busy, e.aiOpen, e.status = r, true, false, "正在准备自动剪辑"
 	dispatch := e.env.RunTask
 	// Wait for the UI to apply each update before advancing the worker.

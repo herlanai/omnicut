@@ -6,7 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-
+	"math"
 	"time"
 
 	ui "github.com/herlanai/omnigo/omniui/baseui"
@@ -62,8 +62,8 @@ func backgroundOf(e *ui.Element, fill color.NRGBA, radius float64) *ui.Element {
 
 func panelBox(id string, children ...*ui.Element) *ui.Element {
 	return ui.Column(id, children...).Padding(14).Gap(10).PaintSurface(func(p *ui.Painter, r ui.Rect) {
-		p.Fill(r, panel, 7)
-		p.Stroke(r, border, 7, 1)
+		p.Fill(r, panel, 2)
+		p.Stroke(r, border, 2, 1)
 	})
 }
 
@@ -95,11 +95,11 @@ func shortName(name string, maxRunes int) string {
 }
 
 const (
-	workspacePadding    = 9
-	workspaceGap        = 8
-	headerHeight        = 38
+	workspacePadding    = 3
+	workspaceGap        = 5
+	headerHeight        = 46
 	headerControlHeight = 32
-	timelineHeight      = 205
+	timelineHeight      = 224
 	statusHeight        = 17
 )
 
@@ -120,7 +120,7 @@ func (e *editor) view() *ui.Element {
 	}
 	timelineSize := min(maxTimeline, max(float64(timelineHeight), preferred))
 	workbenchHeight := available - timelineSize
-	name := shortName(e.name(), 24)
+	name := shortName(e.name(), 16)
 	if e.dirty {
 		name += " •"
 	}
@@ -137,15 +137,19 @@ func (e *editor) view() *ui.Element {
 		titleBarIcon("toggle-library", toggleLabel, toggleIcon, func() {
 			e.libraryCollapsed = !e.libraryCollapsed
 		}),
+		titleBarIcon("undo", "撤销", "undo-2", func() { e.history(&e.undo, &e.redo) }).Disabled(e.busy || len(e.undo) == 0),
+		titleBarIcon("redo", "重做", "redo-2", func() { e.history(&e.redo, &e.undo) }).Disabled(e.busy || len(e.redo) == 0),
 		ui.Row("title-drag",
 			spacer("title-before"),
 			ui.Button("project-name", name, e.editTitle).Label("修改工程名称 · "+e.name()).Variant(ui.Ghost).Height(headerControlHeight).FontWeight(600).Disabled(e.busy),
 			spacer("title-after"),
 		).Grow(1).Height(headerControlHeight),
+		titleBarIcon("commands", "搜索操作", "search", e.openCommands).Disabled(e.busy),
 		titleBarIcon("open-settings", "设置", "sliders-horizontal", e.openSettings).Disabled(e.busy),
 		titleBarIcon("open-project", "打开工程", "folder-open", e.open).Disabled(e.busy),
 		titleBarIcon("save-project", "保存", "save", e.save).Disabled(e.busy || !e.dirty),
-		action("export", "导出", 82, e.busy || e.duration() == 0 || e.ffmpeg == "", func() { e.exportOpen = true }),
+		titleBarIcon("toggle-right", "切换右侧栏", map[bool]string{true: "panel-right-open", false: "panel-right-close"}[e.rightHidden], func() { e.rightHidden = !e.rightHidden }).Disabled(e.autoEdit != nil),
+		action("export", "导出", 82, e.busy || e.duration() == 0 || e.ffmpeg == "", func() { e.exportOpen = true }).CornerRadius(16).FontWeight(600),
 	).Height(headerControlHeight).Gap(9)
 	titleBar := ui.Column("title-bar",
 		ui.Row("title-bar-inset").Height((headerHeight-headerControlHeight)/2),
@@ -162,9 +166,9 @@ func (e *editor) view() *ui.Element {
 			p.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 5, W: 7, H: 7}, fill, 3.5)
 		}).Width(12).Height(statusHeight),
 		label("status", shortName(e.status, 105)).Grow(1),
-		label("status-format", "MP4 视频 / MP3 音频").Width(143),
+		label("status-format", e.projectFormat()).Width(200),
 	).Height(statusHeight)
-	root := ui.Column("workspace", titleBar, editingArea, status, e.titleDialog(), e.exportDialog(), e.aiDialog(), e.editHistoryDialog(), e.settingsDialog(), e.captionsDialog(), e.recordingDialog()).Padding(workspacePadding).Gap(workspaceGap)
+	root := ui.Column("workspace", titleBar, editingArea, status, e.textDialog(), e.commandsDialog(), e.titleDialog(), e.exportDialog(), e.aiDialog(), e.editHistoryDialog(), e.settingsDialog(), e.captionsDialog(), e.recordingDialog()).Padding(workspacePadding).Gap(workspaceGap)
 	return backgroundOf(root, background, 0)
 }
 
@@ -193,12 +197,17 @@ func libraryIcon(id, label, icon string, disabled bool, run func()) *ui.Element 
 }
 
 func (e *editor) library() *ui.Element {
-	header := ui.Row("library-header", title("media-title", "媒体库").Height(28).Grow(1),
+	if e.mediaQuery == nil {
+		e.mediaQuery = ui.NewTextBuffer("")
+	}
+	matches := e.filteredMedia()
+	header := ui.Row("library-header", ui.Input("media-search", "搜索素材", e.mediaQuery).Placeholder("搜索素材").Height(28).Grow(1),
 		libraryIcon("import", "导入素材", "folder-input", e.busy, e.importMedia),
 		e.recordingButton(),
-		label("media-count", fmt.Sprintf("%d 项", len(e.Media))).Height(28)).Gap(4).Height(28)
+		label("media-count", fmt.Sprintf("%d 项", len(matches))).Height(28)).Gap(4).Height(28)
 	items := make([]*ui.Element, 0, len(e.Media))
-	for i, m := range e.Media {
+	for _, i := range matches {
+		m := e.Media[i]
 		id := fmt.Sprintf("media-%d", i)
 		kind := timecode(m.Duration)
 		if m.Still {
@@ -259,6 +268,8 @@ func (e *editor) library() *ui.Element {
 	}
 	if len(items) > 0 {
 		items = []*ui.Element{ui.Grid("media-grid", 2, 8, items...)}
+	} else if len(e.Media) > 0 {
+		items = append(items, label("no-results", "没有匹配的素材"), action("clear-filter", "显示全部素材", 0, false, e.clearMediaFilter).Variant(ui.Secondary))
 	} else {
 		items = append(items,
 			ui.Row("library-top-space").Height(10),
@@ -270,7 +281,7 @@ func (e *editor) library() *ui.Element {
 		}
 	}
 	body := ui.ScrollArea("library-scroll", &e.libraryScroll, items...).Gap(5).Height(1).Grow(1)
-	return panelBox("library", header, body)
+	return panelBox("library", e.mediaTabs(), header, body)
 }
 
 func (e *editor) preview() *ui.Element {
@@ -318,24 +329,22 @@ func (e *editor) preview() *ui.Element {
 		}
 		p.Stroke(canvas, border, 0, 1)
 	}).Grow(1)
-	play := "▶  播放"
+	play := "play"
 	if e.playing {
-		play = "Ⅱ  暂停"
+		play = "pause"
 	}
 	cursor, length := e.monitorPosition()
-	position := timecode(*cursor) + "  /  " + timecode(length)
-	children := []*ui.Element{
-		ui.Row("preview-header", title("preview-title", "预览").Height(32).Grow(1), action("open-captions", "字幕与配音", 90, e.busy || len(e.Clips) == 0, e.openCaptions).Variant(ui.Secondary), label("preview-mode", mode).Width(42).Height(32)).Height(32),
-		display,
+	children := []*ui.Element{display}
+	control := func(id, label, icon string, run func()) *ui.Element {
+		return compactIconButton(id, label, icon, run).Width(32).Height(32).Variant(ui.Ghost).Disabled(e.busy || length == 0)
 	}
-	if len(e.Captions.Cues) > 0 {
-		children = append(children, ui.Text("preview-subtitle", e.activeCaption()).Wrap(true).Height(36).FontSize(14))
-	}
-	children = append(children, ui.Row("transport", label("preview-clock", position).Width(140).Height(32), spacer("transport-left"),
-		action("restart", "|◀", 42, e.busy || length == 0, e.restartPreview).Label("回到开头").Variant(ui.Secondary),
-		action("play", play, 85, e.busy || length == 0, e.togglePlayback),
-		spacer("transport-right"), e.ratioSelector()).Gap(3).Height(32))
-	return panelBox("preview", children...).Grow(1)
+	children = append(children, ui.Row("transport",
+		ui.Column("clock", title("preview-clock", timecode(*cursor)), label("preview-end", mode+"  /  "+timecode(length))).Gap(0).Width(114),
+		spacer("transport-left"), control("restart", "回到开头", "skip-back", e.restartPreview),
+		control("play", "播放或暂停", play, e.togglePlayback).Variant(ui.Secondary).CornerRadius(16),
+		control("to-end", "跳到末尾", "skip-forward", func() { e.pause(); *cursor = length; e.updatePreview(false) }),
+		spacer("transport-right"), ui.Row("ratio-space").Width(43), e.ratioSelector()).Gap(3).Height(36))
+	return backgroundOf(ui.Column("preview", children...).Padding(10).Grow(1).Gap(8), panel, 2)
 }
 
 func (e *editor) ratioSelector() *ui.Element {
@@ -359,6 +368,9 @@ func (e *editor) ratioSelector() *ui.Element {
 func (e *editor) inspector() *ui.Element {
 	if r := e.autoEdit; r != nil {
 		return panelBox("inspector", title("auto-title", "AI 自动剪辑"), action("auto-stop", "停止并还原", 0, false, func() { e.endAutoEdit(r, "已停止并还原", "已停止自动剪辑，原时间线已还原") }).Variant(ui.Outline), ui.Text("auto-step", e.status).Wrap(true), label("auto-detail", r.detail).Wrap(true))
+	}
+	if e.projectTab {
+		return e.projectPanel()
 	}
 	return e.chatPanel()
 }
@@ -398,45 +410,35 @@ func (e *editor) timeline(height float64) *ui.Element {
 		{ID: "duplicate", Label: "复制到片段后方", Action: e.duplicate},
 		{ID: "merge", Label: "与下一连续切片合并", Disabled: !canMerge, Action: e.merge},
 	}).Width(size).Height(size)
-	clipCount := len(e.Clips)
-	for _, l := range e.Layers {
-		clipCount += len(l)
+	if e.playing && !e.source {
+		e.revealTime(e.playhead)
 	}
-	toolbar := ui.Row("timeline-toolbar", title("timeline-title", "时间线").Height(32).Width(63),
+	w := e.windowFor(total)
+	toolbar := ui.Row("timeline-toolbar",
 		tool("ai-edit", "AI 粗剪", "sparkles", e.busy || e.ffmpeg == "" || len(e.Media) == 0, e.openAI),
 		tool("add-layer", "添加图层", "plus", e.busy, e.addLayer),
 		tool("ai-history", "AI 剪辑记录", "history", e.busy, e.showEditHistory),
-		tool("undo", "撤销", "undo-2", e.busy || len(e.undo) == 0, func() { e.history(&e.undo, &e.redo) }),
-		tool("redo", "重做", "redo-2", e.busy || len(e.redo) == 0, func() { e.history(&e.redo, &e.undo) }),
+		tool("frame-back", "上一帧", "step-back", e.busy || total == 0 || e.playhead == 0, func() { e.stepFrame(-1) }),
+		tool("frame-forward", "下一帧", "step-forward", e.busy || total == 0 || e.playhead >= total, func() { e.stepFrame(1) }),
 		tool("split", "分割", "scissors", e.busy || cannotSplit || e.source, e.split),
 		tool("remove", "删除", "trash-2", e.busy || (e.selection < 0 && e.overlaySelection == 0), e.remove),
 		tool("previous-clip", "选择上一片段", "skip-back", e.busy || selected <= 0, func() { e.selectAdjacent(-1) }),
 		tool("next-clip", "选择下一片段", "skip-forward", e.busy || selected+1 >= count, func() { e.selectAdjacent(1) }),
 		tool("move-left", "片段前移", "arrow-left", e.busy || selected <= 0, func() { e.move(-1) }),
 		tool("move-right", "片段后移", "arrow-right", e.busy || selected < 0 || selected+1 >= count, func() { e.move(1) }),
-		withHint("clip-tools/trigger", "片段工具", editMenu), spacer("timeline-space"), label("clip-count", fmt.Sprintf("%d 个片段     %s", clipCount, timecode(total))).Width(148).Height(32),
-	).Height(32).Gap(5)
-	length := total
-	if length == 0 {
-		length = 10 * time.Second
-	}
-	ticks := ui.Canvas("ruler", "时间刻度", func(p *ui.Painter, r ui.Rect) {
-		for i := 0; i <= 10; i++ {
-			x := r.X + 10 + (r.W-20)*float64(i)/10
-			p.Line(x, r.Y+20, x, r.Y+26, 1, border)
-			if i%2 == 0 && i < 10 {
-				at := time.Duration(float64(length) * float64(i) / 10)
-				p.Text(x+3, r.Y+14, timecode(at), muted)
-			}
-		}
-	}).Height(28)
-
+		withHint("clip-tools/trigger", "片段工具", editMenu),
+		action("add-caption", "T  添加字幕", 86, e.busy || len(e.Clips) == 0, func() { e.editCue(e.playhead) }).Variant(ui.Ghost),
+		action("open-captions", "自动字幕", 76, e.busy || len(e.Clips) == 0, e.openCaptions).Variant(ui.Secondary),
+		action("cut-pauses", "移除静音", 76, e.busy || len(e.Clips) == 0 || e.ffmpeg == "", e.cutPauses).Variant(ui.Secondary),
+		action("add-music", "＋ 音乐", 68, e.busy, func() { e.chooseMusic(len(e.Layers) + 1) }).Variant(ui.Secondary), spacer("timeline-space"), tool("zoom-fit", "适应全部片段", "scan", e.zoom == 0, func() { e.zoomTo(0) }),
+		tool("zoom-out", "缩小轨道", "zoom-out", e.zoom <= 0, func() { e.zoomTo(e.zoom - 1) }),
+		ui.Slider("timeline-zoom", "轨道缩放", e.zoom, 0, maxZoom, .1, e.zoomTo).Width(88).Height(32),
+		tool("zoom-in", "放大轨道", "zoom-in", e.zoom >= maxZoom, func() { e.zoomTo(e.zoom + 1) }),
+	).Height(32).Gap(2)
 	drawHead := func(p *ui.Painter, r ui.Rect) {
-		if total <= 0 || e.source {
-			return
+		if total > 0 && !e.source {
+			w.head(p, r, e.playhead)
 		}
-		x := r.X + trackInset + max(0, r.W-2*trackInset)*float64(e.playhead)/float64(total)
-		p.Line(x, r.Y, x, r.Y+r.H, 2, playheadColor)
 	}
 	track := ui.Canvas("track-clips", "图层 1", func(p *ui.Painter, r ui.Rect) {
 		defer e.filmstrip.prune()
@@ -446,12 +448,11 @@ func (e *editor) timeline(height float64) *ui.Element {
 			p.Text(r.X+14, r.Y+32, "点击素材上的加号添加到时间线", muted)
 			return
 		}
-		width := max(0, r.W-2*trackInset)
-		x := r.X + trackInset
+		var start time.Duration
 		for i, c := range e.Clips {
-			w := width * float64(c.length()) / float64(total)
-			box := ui.Rect{X: x, Y: r.Y + 7, W: max(0, w-2), H: r.H - 14}
-			if box.W > 0 {
+			box, visible, ok := w.clipBox(r, start, c)
+			start += c.length()
+			if ok {
 				m := e.Media[c.Source]
 				fill, stroke := videoBlue, videoBlue
 				if m.AudioOnly {
@@ -461,10 +462,9 @@ func (e *editor) timeline(height float64) *ui.Element {
 					stroke = accent
 				}
 				p.Fill(box, fill, 5)
-				e.drawFilmstrip(p, box, m, c)
+				e.drawFilmstrip(p, box, m, visible)
 				p.Stroke(box, stroke, 5, 2)
 			}
-			x += w
 		}
 		drawHead(p, r)
 	}).Height(mainTrackHeight).Grow(1)
@@ -496,16 +496,17 @@ func (e *editor) timeline(height float64) *ui.Element {
 			if len(clips) == 0 {
 				p.Text(r.X+trackInset, r.Y+23, "拖入素材", muted)
 			}
-			width := max(0, r.W-2*trackInset)
 			for idx, o := range clips {
-				x := r.X + trackInset + width*float64(o.Start)/float64(total)
-				box := ui.Rect{X: x, Y: r.Y + 2, W: max(1, width*float64(o.Clip.length())/float64(total)-2), H: r.H - 4}
+				box, visible, ok := w.clipBox(r, o.Start, o.Clip)
+				if !ok {
+					continue
+				}
 				stroke := layerPurple
 				if e.Media[o.Clip.Source].AudioOnly {
 					stroke = readyGreen
 				}
 				p.Fill(box, stroke, 4)
-				e.drawFilmstrip(p, box, e.Media[o.Clip.Source], o.Clip)
+				e.drawFilmstrip(p, box, e.Media[o.Clip.Source], visible)
 				if e.selectedLevel == level && e.overlaySelection == idx+1 {
 					stroke = accent
 				}
@@ -513,7 +514,7 @@ func (e *editor) timeline(height float64) *ui.Element {
 			}
 			if d := e.trackDrag; d != nil && d.target == level {
 				p.Stroke(r, accent, 5, 2)
-				x := r.X + trackInset + width*float64(d.dropAt)/float64(total)
+				x := w.x(r, d.dropAt)
 				p.Line(x, r.Y+2, x, r.Y+r.H-2, 2, playheadColor)
 			}
 			drawHead(p, r)
@@ -531,21 +532,25 @@ func (e *editor) timeline(height float64) *ui.Element {
 		rows = append(rows, ui.Row("track-row", header(0, "图层 1"), track).Height(mainTrackHeight))
 	}
 	trackSpace := height - timelineHeight + mainTrackHeight
-	list := ui.ScrollArea("video-layers", &e.layerScroll, rows...).Gap(0).Height(trackSpace)
+	list := ui.ScrollArea("video-layers", &e.layerScroll, rows...).Gap(0).Height(trackSpace).OverlayScrollbars(true)
 	drop := ui.Row("new-layer-drop", label("new-layer-hint", "拖到这里新建图层").Grow(1)).Height(20)
+	var nav *ui.Element
+	if e.zoom > 0 && total > w.span {
+		nav = ui.Slider("timeline-pan", "平移时间线", w.start.Seconds(), 0, (total - w.span).Seconds(), max(.000001, (total-w.span).Seconds()/2000), func(v float64) { e.windowStart = time.Duration(v * float64(time.Second)) }).Grow(1).Height(18)
+	} else {
+		nav = ui.Slider("playhead", "播放位置", e.playhead.Seconds(), 0, max(.04, total.Seconds()), .01, func(v float64) { e.seek(time.Duration(v * float64(time.Second))) }).Disabled(e.busy || total == 0).Height(18).Grow(1)
+	}
 	return panelBox("timeline", toolbar,
-		ui.Row("ruler-row", label("ruler-label", "播放位置").Height(28).Width(headerWidth),
-			ui.Column("ruler-controls", ticks,
-				ui.Slider("playhead", "播放位置", e.playhead.Seconds(), 0, max(0.04, total.Seconds()), .01,
-					func(v float64) { e.seek(time.Duration(v * float64(time.Second))) }).Disabled(e.busy || total == 0).Height(24),
-			).Gap(0).Grow(1)).Height(53),
+		ui.Row("ruler-row", title("ruler-label", timecode(e.playhead)).Height(28).Width(headerWidth), e.timeRuler(w, total)).Height(28),
+		ui.Row("caption-row", title("caption-label", "T   字幕").Height(32).Width(headerWidth), e.captionLane(w)).Height(32),
 		ui.Column("layer-stack", drop, list).Height(20+trackSpace).Gap(0),
-	).Height(height).Gap(8)
+		ui.Row("timeline-nav", label("nav-label", fmt.Sprintf("%.1f×   ·   %s", math.Exp2(e.zoom), timecode(total))).Width(headerWidth).Height(18), nav).Height(18),
+	).Height(height).Gap(1)
 }
 
 func (e *editor) exportDialog() *ui.Element {
 	return appDialog("export-dialog", "导出时间线", e.exportOpen, func() { e.exportOpen = false },
-		label("export-settings", "工程画幅 "+e.canvasRatio().label+" · MP4 · H.264 / AAC · 30 fps"),
+		label("export-settings", "工程画幅 "+e.canvasRatio().label+" · MP4 · H.264 / AAC · "+fmt.Sprint(e.frameRate())+" fps"),
 		ui.Row("export-presets",
 			action("export-720p", "720p", 126, false, func() { e.export(export720p.forCanvas(e.canvasRatio())) }).Variant(ui.Secondary),
 			action("export-1080p", "1080p", 126, false, func() { e.export(export1080p.forCanvas(e.canvasRatio())) }),

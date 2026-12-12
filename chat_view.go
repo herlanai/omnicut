@@ -33,7 +33,7 @@ func (e *editor) chatPanel() *ui.Element {
 			c.available = append(c.available, opt)
 		}
 	}
-	header := ui.Row("chat-header", title("inspector-title", "AI 剪辑").Height(28).Grow(1),
+	header := ui.Row("chat-header", e.inspectorTabs(),
 		libraryIcon("chat-undo", "撤销上一步", "undo-2", e.busy || len(e.undo) == 0, func() { e.history(&e.undo, &e.redo) }),
 		libraryIcon("chat-settings", "助手设置", "settings-2", e.busy, e.openSettings)).Height(28).Gap(4)
 	var rows []*ui.Element

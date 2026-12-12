@@ -11,7 +11,7 @@ type statusMenuState struct{ locked, canRecord, canStop, canSave bool }
 
 func (e *editor) statusMenuState() statusMenuState {
 	return statusMenuState{
-		locked:  e.busy || e.titleDraft != nil || e.form != nil || e.recordDialogOpen || e.exportOpen || e.aiOpen || e.captionForm != nil,
+		locked:  e.textDraft != nil || e.commandQuery != nil || e.busy || e.titleDraft != nil || e.form != nil || e.recordDialogOpen || e.exportOpen || e.aiOpen || e.captionForm != nil,
 		canSave: e.dirty, canRecord: e.ffmpeg != "", canStop: e.recording != nil && !e.recording.stopping,
 	}
 }
@@ -108,6 +108,9 @@ func (e *editor) replaceProject(p project, path string) {
 	e.asset, e.selection, e.undo, e.redo = -1, -1, nil, nil
 	e.aiPlan = editPlan{}
 	e.chat = chatState{}
+	e.zoom, e.windowStart = 0, 0
+	e.mediaKind, e.mediaQuery = "", nil
+	e.projectScroll = ui.ScrollState{}
 	e.libraryScroll = ui.ScrollState{}
 	e.layerScroll = ui.ScrollState{}
 	e.selectedLevel = 0

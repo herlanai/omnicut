@@ -4,7 +4,7 @@ go 1.26.6
 
 require (
 	github.com/ebitengine/purego v0.11.1
-	github.com/herlanai/omnigo v0.1.14
+	github.com/herlanai/omnigo v0.1.15
 	golang.org/x/image v0.47.0
 )
 

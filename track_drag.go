@@ -10,7 +10,7 @@ import (
 
 const (
 	trackInset         = 10
-	mainTrackHeight    = 50
+	mainTrackHeight    = 60
 	overlayTrackHeight = mainTrackHeight
 )
 
@@ -43,11 +43,12 @@ func (e *editor) trackPointer(level int) func(ui.PointerEvent, ui.Rect) {
 		if width <= 0 || total == 0 {
 			return
 		}
-		at := trackTime(r, ev.X, total)
+		w := e.windowFor(total)
+		at := w.at(r, ev.X)
 		switch ev.Kind {
 		case "down":
 			i, offset := e.clipAt(at)
-			head := r.X + trackInset + width*float64(e.playhead)/float64(total)
+			head := w.x(r, e.playhead)
 			scrub := !e.source && math.Abs(ev.X-head) <= 5
 			if level > 0 {
 				i = e.Layers[level-1].at(at)
@@ -146,11 +147,11 @@ func (e *editor) assetPointer(index int, showAdd bool) func(ui.PointerEvent, ui.
 			level, target := e.layerTarget(ev.X, ev.Y)
 			if level >= 0 {
 				if e.Media[index].AudioOnly {
-					e.addMusic(index, level, trackTime(target, ev.X, e.duration()))
+					e.addMusic(index, level, e.windowFor(e.duration()).at(target, ev.X))
 					return
 				}
 				previous := e.timelineState()
-				at, err := e.placeClip(clip{Source: index, Out: e.Media[index].Duration}, level, trackTime(target, ev.X, e.duration()))
+				at, err := e.placeClip(clip{Source: index, Out: e.Media[index].Duration}, level, e.windowFor(e.duration()).at(target, ev.X))
 				if err != nil {
 					e.status = err.Error()
 					return

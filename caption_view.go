@@ -77,6 +77,7 @@ func (e *editor) generateCaptions(recognize bool) {
 				e.status = f.message
 				return
 			}
+			e.recordTimeline(e.timelineState())
 			e.Captions = track
 			e.dirty = true
 			e.status = fmt.Sprintf("已应用 %d 条字幕", len(track.Cues))

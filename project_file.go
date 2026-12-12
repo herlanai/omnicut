@@ -13,6 +13,7 @@ import (
 const maxProjectSize = 8 << 20
 
 type projectFile struct {
+	FPS            int           `json:",omitempty"`
 	Title          string        `json:",omitempty"`
 	MutedLayers    map[int]bool  `json:",omitempty"`
 	PositionedBase bool          `json:",omitempty"`
@@ -30,7 +31,7 @@ func (p project) save(path string) error {
 	if err := p.validateTimeline(p.Clips); err != nil {
 		return err
 	}
-	doc := projectFile{Title: p.Title, MutedLayers: p.MutedLayers, EditRecords: p.EditRecords, Version: 1, Clips: p.Clips, CanvasRatio: p.CanvasRatio}
+	doc := projectFile{FPS: p.FPS, Title: p.Title, MutedLayers: p.MutedLayers, EditRecords: p.EditRecords, Version: 1, Clips: p.Clips, CanvasRatio: p.CanvasRatio}
 	if len(p.Captions.Cues) > 0 {
 		if err := p.Captions.validate(p.Media); err != nil {
 			return err
@@ -108,7 +109,7 @@ func loadProject(ctx context.Context, ffmpeg, path string) (project, error) {
 	if err != nil {
 		return project{}, err
 	}
-	p := project{Title: doc.Title, CanvasRatio: doc.CanvasRatio, EditRecords: doc.EditRecords[max(0, len(doc.EditRecords)-maxEditRecords):]}
+	p := project{FPS: doc.FPS, Title: doc.Title, CanvasRatio: doc.CanvasRatio, EditRecords: doc.EditRecords[max(0, len(doc.EditRecords)-maxEditRecords):]}
 	for _, source := range doc.Sources {
 		m, err := inspect(ctx, ffmpeg, source)
 		if err != nil {

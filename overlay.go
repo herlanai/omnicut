@@ -16,6 +16,7 @@ type overlayClip struct {
 func (o overlayClip) end() time.Duration { return o.Start + o.Clip.length() }
 
 type timelineState struct {
+	captions       captionTrack
 	muted          map[int]bool
 	positionedBase bool
 	main           []clip
@@ -23,7 +24,7 @@ type timelineState struct {
 }
 
 func (p project) timelineState() timelineState {
-	return timelineState{p.MutedLayers, p.PositionedBase, p.Clips, p.Layers}
+	return timelineState{p.Captions, p.MutedLayers, p.PositionedBase, p.Clips, p.Layers}
 }
 
 type videoLayer []overlayClip

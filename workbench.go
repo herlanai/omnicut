@@ -24,7 +24,10 @@ func (e *editor) workbench(height float64) *ui.Element {
 	if !e.libraryCollapsed {
 		panes = append(panes, e.library().Width(left).Height(height), e.divider("library-split/divider", "调整素材区宽度", height, false, &e.libraryWidth, left, minLibrary, space-right, 1))
 	}
-	panes = append(panes, e.preview().Grow(1).Height(height), e.divider("inspector-split/divider", "调整 AI 对话区宽度", height, false, &e.inspectorWidth, right, minInspector, space-left, -1), e.inspector().Width(right).Height(height))
+	panes = append(panes, e.preview().Grow(1).Height(height))
+	if !e.rightHidden {
+		panes = append(panes, e.divider("inspector-split/divider", "调整侧栏宽度", height, false, &e.inspectorWidth, right, minInspector, space-left, -1), e.inspector().Width(right).Height(height))
+	}
 	return ui.Row("workbench", panes...).Height(height).Gap(0)
 }
 

@@ -77,14 +77,14 @@ func TestEditThroughNativeControls(t *testing.T) {
 		t.Fatalf("canvas did not survive reopening: %q, %v", reopened.CanvasRatio, err)
 	}
 	toolbar, _ := surface.Bounds("timeline-toolbar")
-	for _, id := range []string{"ai-edit", "undo", "redo", "split", "remove", "previous-clip", "next-clip", "move-left", "move-right", "clip-tools/trigger"} {
+	for _, id := range []string{"ai-edit", "frame-back", "frame-forward", "split", "remove", "previous-clip", "next-clip", "move-left", "move-right", "clip-tools/trigger"} {
 		r, ok := surface.Bounds(id)
 		if !ok || r.W != 32 || r.H != 32 || r.Y != toolbar.Y {
 			t.Fatalf("toolbar icon %s has inconsistent bounds: %+v", id, r)
 		}
 	}
 	bar, _ := surface.Bounds("title-bar")
-	for _, id := range []string{"brand-mark", "wordmark", "toggle-library", "project-name", "open-project", "save-project", "export"} {
+	for _, id := range []string{"brand-mark", "wordmark", "toggle-library", "undo", "redo", "project-name", "open-project", "save-project", "export"} {
 		bounds, ok := surface.Bounds(id)
 		if !ok || bounds.Y+bounds.H/2 != bar.Y+bar.H/2 {
 			t.Errorf("%s is not centered in the title bar: %+v, bar %+v", id, bounds, bar)
@@ -707,10 +707,10 @@ func TestWorkbenchDividerDrags(t *testing.T) {
 	mount()
 	before := bounds("video-layers")
 	previewHeight := bounds("preview").H
-	drag("timeline-split", 0, -100)
+	drag("timeline-split", 0, -2*mainTrackHeight)
 	expanded := bounds("video-layers")
 	fourth := bounds(layerID(2))
-	if expanded.H != before.H+100 || bounds("preview").H != previewHeight-100 || fourth.Y+fourth.H > expanded.Y+expanded.H {
+	if expanded.H != before.H+2*mainTrackHeight || bounds("preview").H != previewHeight-2*mainTrackHeight || fourth.Y+fourth.H > expanded.Y+expanded.H {
 		t.Fatal("expanding the timeline should expose four full tracks", expanded, fourth)
 	}
 	drag("timeline-split", 0, 1000)

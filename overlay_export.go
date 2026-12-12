@@ -67,6 +67,7 @@ func (p project) renderIntervals() []renderInterval {
 	return spans
 }
 func (p project) segmentArgs(preset exportPreset, span renderInterval) []string {
+	fps := p.frameRate()
 	duration := span.end - span.start
 	var base media
 	var cut clip
@@ -80,18 +81,18 @@ func (p project) segmentArgs(preset exportPreset, span renderInterval) []string 
 			if preset.extension == "mp3" {
 				return audioSegment(base, cut)
 			}
-			return preset.videoSegment(base, cut)
+			return preset.videoSegment(base, cut, fps)
 		}
 	}
 	video := preset.extension == "mp4"
 	var args []string
 	addInput := func(m media, at time.Duration) {
 		if m.Path == "" {
-			args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("color=black:s=%dx%d:r=30", max(2, preset.width), max(2, preset.height)))
+			args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("color=black:s=%dx%d:r=%d", max(2, preset.width), max(2, preset.height), fps))
 			return
 		}
 		if m.Still {
-			args = append(args, "-loop", "1", "-framerate", "30")
+			args = append(args, "-loop", "1", "-framerate", fmt.Sprint(fps))
 		} else {
 			args = append(args, "-ss", seconds(at))
 		}
@@ -104,7 +105,7 @@ func (p project) segmentArgs(preset exportPreset, span renderInterval) []string 
 	}
 	var graph string
 	if video {
-		graph = "[0:V:0]" + preset.videoFilter() + "[base0];"
+		graph = "[0:V:0]" + preset.videoFilter(fps) + "[base0];"
 	}
 	lastVideo := 0
 	for j, o := range span.overlays {
@@ -115,7 +116,7 @@ func (p project) segmentArgs(preset exportPreset, span renderInterval) []string 
 			audioInputs = append(audioInputs, idx)
 		}
 		if video && !m.AudioOnly {
-			graph += fmt.Sprintf("[%d:V:0]fps=30,scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[top%d];[base%d][top%d]overlay=x=(W-w)/2:y=(H-h)/2[base%d];", idx, preset.width, preset.height, idx, lastVideo, idx, idx)
+			graph += fmt.Sprintf("[%d:V:0]fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[top%d];[base%d][top%d]overlay=x=(W-w)/2:y=(H-h)/2[base%d];", idx, fps, preset.width, preset.height, idx, lastVideo, idx, idx)
 			lastVideo = idx
 		}
 	}

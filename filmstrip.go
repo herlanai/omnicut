@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"image"
+	"image/color"
 	"math"
 	"time"
 
@@ -14,10 +15,12 @@ type stripKey struct {
 	path    string
 	in, out time.Duration
 	count   int
+	audio   bool
 }
 
 type stripEntry struct {
 	frames  []image.Image
+	peaks   []float64
 	visible bool
 }
 
@@ -61,7 +64,7 @@ func loadStrip(ctx context.Context, ffmpeg string, key stripKey) []image.Image {
 	return frames
 }
 
-func (e *editor) stripFrames(key stripKey) []image.Image {
+func (e *editor) stripFrames(key stripKey) *stripEntry {
 	cache := &e.filmstrip
 	if cache.entries == nil {
 		cache.entries = make(map[stripKey]*stripEntry)
@@ -78,30 +81,25 @@ func (e *editor) stripFrames(key stripKey) []image.Image {
 		ffmpeg := e.ffmpeg
 		e.env.RunTask(func() func() {
 			defer cancel()
+			var peaks []float64
+			if key.audio {
+				peaks = loadPeaks(ctx, ffmpeg, key)
+			}
 			frames := loadStrip(ctx, ffmpeg, key)
 			return func() {
 				if cache.loading == entry {
-					entry.frames = frames
+					entry.frames, entry.peaks = frames, peaks
 					cache.loading, cache.cancel = nil, nil
 				}
 			}
 		})
 	}
-	return entry.frames
+	return entry
 }
 
 func (e *editor) drawFilmstrip(p *ui.Painter, box ui.Rect, m media, c clip) {
 	area := ui.Rect{X: box.X + 2, Y: box.Y + 2, W: box.W - 4, H: box.H - 20}
 	if area.W <= 0 || area.H <= 0 {
-		return
-	}
-	if m.AudioOnly {
-		if box.W >= 26 {
-			p.Icon(lucide.Must("music"), ui.Rect{X: box.X + 5, Y: box.Y + box.H/2 - 8, W: 16, H: 16}, rgb(0xffffff), 1.5)
-		}
-		if room := int((box.W - 32) / 13); room > 0 {
-			p.Text(box.X+26, box.Y+box.H/2+5, shortName(m.name(), room), rgb(0xffffff))
-		}
 		return
 	}
 	aspect := 16.0 / 9
@@ -111,8 +109,37 @@ func (e *editor) drawFilmstrip(p *ui.Painter, box ui.Rect, m media, c clip) {
 	}
 	count := min(64, max(1, int(math.Round(area.W/max(12, area.H*aspect)))))
 	var frames []image.Image
+	if m.AudioOnly {
+		count = 0
+	}
 	if !m.Still {
-		frames = e.stripFrames(stripKey{path: m.Path, in: c.In, out: c.Out, count: count})
+		entry := e.stripFrames(stripKey{path: m.Path, in: c.In, out: c.Out, count: count, audio: m.Audio})
+		frames = entry.frames
+		if len(entry.peaks) > 0 {
+			r := ui.Rect{X: area.X, Y: box.Y + box.H - 17, W: area.W, H: 15}
+			fill, wave := rgb(0xd7e6f1), videoBlue
+			if m.AudioOnly {
+				r.Y = box.Y + 21
+				r.H = box.H - 24
+				fill, wave = rgb(0xd5e9dd), readyGreen
+			}
+			p.Fill(r, fill, 2)
+			for x := 0; x < int(r.W); x++ {
+				i := int(float64(x) * float64(len(entry.peaks)) / r.W)
+				h := max(.5, math.Sqrt(entry.peaks[i])*r.H/2)
+				y := r.Y + r.H/2
+				p.Line(r.X+float64(x), y-h, r.X+float64(x), y+h, 1, wave)
+			}
+		}
+	}
+	if m.AudioOnly {
+		if box.W > 26 {
+			p.Icon(lucide.Must("music"), ui.Rect{X: box.X + 5, Y: box.Y + 3, W: 15, H: 15}, rgb(0xffffff), 1.5)
+		}
+		if room := int((box.W - 32) / 13); room > 0 {
+			p.Text(box.X+26, box.Y+15, shortName(m.name(), room), rgb(0xffffff))
+		}
+		return
 	}
 	cell := area.W / float64(count)
 	for i := 0; i < count; i++ {
@@ -129,6 +156,11 @@ func (e *editor) drawFilmstrip(p *ui.Painter, box ui.Rect, m media, c clip) {
 		p.Image(ui.Rect{X: area.X + float64(i)*cell + (cell-w)/2, Y: area.Y + (area.H-h)/2, W: w, H: h}, frame, 0)
 	}
 	if room := int((box.W - 12) / 13); room > 0 {
-		p.Text(box.X+5, box.Y+box.H-4, shortName(m.name(), room), rgb(0xffffff))
+		y := box.Y + box.H - 4
+		if m.Audio {
+			p.Fill(ui.Rect{X: area.X, Y: area.Y, W: area.W, H: 16}, color.NRGBA{A: 160}, 2)
+			y = area.Y + 13
+		}
+		p.Text(box.X+5, y, shortName(m.name(), room), rgb(0xffffff))
 	}
 }

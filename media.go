@@ -176,9 +176,9 @@ func (p exportPreset) forCanvas(r aspectRatio) exportPreset {
 	return p
 }
 
-func (p exportPreset) videoFilter() string {
-	return fmt.Sprintf("fps=30,scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1",
-		p.width, p.height, p.width, p.height)
+func (p exportPreset) videoFilter(fps int) string {
+	return fmt.Sprintf("fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1",
+		fps, p.width, p.height, p.width, p.height)
 }
 
 func encode(ctx context.Context, ffmpeg, destination string, p project, preset exportPreset) error {
@@ -240,10 +240,10 @@ func audioSegment(m media, c clip) []string {
 	return append(args, "-map", "0:a:0", "-vn", "-af", "apad", "-t", seconds(c.length()), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le")
 }
 
-func (preset exportPreset) videoSegment(m media, c clip) []string {
+func (preset exportPreset) videoSegment(m media, c clip, fps int) []string {
 	args := []string{"-ss", seconds(c.In), "-i", m.Path}
 	if m.Still {
-		args = []string{"-loop", "1", "-framerate", "30", "-i", m.Path}
+		args = []string{"-loop", "1", "-framerate", strconv.Itoa(fps), "-i", m.Path}
 	}
 	audio := "0:a:0"
 	if !m.Audio {
@@ -251,7 +251,7 @@ func (preset exportPreset) videoSegment(m media, c clip) []string {
 		audio = "1:a:0"
 	}
 	args = append(args, "-map", "0:V:0", "-map", audio, "-t", seconds(c.length()),
-		"-vf", preset.videoFilter(),
+		"-vf", preset.videoFilter(fps),
 		"-af", "apad", "-ar", "48000", "-ac", "2", "-c:a", "aac",
 		"-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p")
 	return args

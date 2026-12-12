@@ -25,6 +25,15 @@ const (
 )
 
 type editor struct {
+	zoom                     float64
+	windowStart              time.Duration
+	textDraft                *textDraft
+	scrubbing                bool
+	projectTab, rightHidden  bool
+	mediaKind                string
+	mediaQuery, commandQuery *ui.TextBuffer
+	projectScroll            ui.ScrollState
+
 	titleDraft       *ui.TextBuffer
 	overlaySelection int // 1-based, zero selects the main track
 	trackDrag        *trackDrag
@@ -86,7 +95,7 @@ func main() {
 		GoWindow: func(env omnigo.WindowEnvironment) (omnigo.ContentWindowOptions, error) {
 			ctx, cancel := context.WithCancel(context.Background())
 			e := &editor{
-				app: app, env: env, ctx: ctx, ffmpeg: findFFmpeg(),
+				app: app, env: env, ctx: ctx, ffmpeg: findFFmpeg(), projectTab: true,
 				asset: -1, selection: -1, status: "就绪",
 			}
 			settings, settingsErr := loadAISettings()
@@ -331,6 +340,7 @@ func (e *editor) export(preset exportPreset) {
 }
 
 func (e *editor) addImportedMedia(m media, selectIt bool) {
+	e.mediaKind, e.mediaQuery = "", nil
 	e.Media = append(e.Media, m)
 	e.dirty = true
 	if selectIt {
@@ -350,7 +360,7 @@ func (e *editor) selectMedia(i int) {
 }
 
 func (e *editor) finishEdit(previous []clip, at time.Duration) {
-	e.commitTimeline(timelineState{e.MutedLayers, e.PositionedBase, previous, e.Layers}, at)
+	e.commitTimeline(timelineState{e.Captions, e.MutedLayers, e.PositionedBase, previous, e.Layers}, at)
 }
 func (e *editor) commitTimeline(previous timelineState, at time.Duration) {
 	e.recordTimeline(previous)
@@ -475,6 +485,7 @@ func (e *editor) history(from, to *[]timelineState) {
 	}
 	last := len(*from) - 1
 	*to = append(*to, e.timelineState())
+	e.Captions = (*from)[last].captions
 	e.MutedLayers = (*from)[last].muted
 	e.PositionedBase = (*from)[last].positionedBase
 	e.Clips, e.Layers = (*from)[last].main, (*from)[last].layers
@@ -502,6 +513,7 @@ func (e *editor) seek(at time.Duration) {
 	e.pause()
 	e.source = false
 	e.playhead = min(max(0, at), e.duration())
+	e.revealTime(e.playhead)
 	e.updatePreview(false)
 }
 
