@@ -25,6 +25,15 @@ const (
 )
 
 type editor struct {
+	markScroll              ui.ScrollState
+	transcriptPage          int
+	transcriptFilter        string
+	toolsTab                bool
+	toolsScroll             ui.ScrollState
+	transcriptQuery         *ui.TextBuffer
+	generator               *generatorForm
+	rangeOnly               bool
+	loudness                ui.SelectState
 	snapEnabled             bool
 	zoom                    float64
 	windowStart             time.Duration
@@ -324,6 +333,7 @@ func (e *editor) open() {
 }
 
 func (e *editor) export(preset exportPreset) {
+	options := e.deliveryOptions()
 	e.exportOpen = false
 	app, ffmpeg, snapshot, dark := e.app, e.ffmpeg, e.project, e.env.Dark
 	e.task("正在导出 "+preset.name+"…", func(ctx context.Context) (func(), error) {
@@ -334,7 +344,7 @@ func (e *editor) export(preset exportPreset) {
 		if err != nil || result.Canceled || len(result.Paths) == 0 {
 			return nil, err
 		}
-		if err := encode(ctx, ffmpeg, result.Paths[0], snapshot, preset); err != nil {
+		if err := options.encode(ctx, ffmpeg, result.Paths[0], snapshot, preset); err != nil {
 			return nil, err
 		}
 		return func() { e.status = "已导出 " + preset.name + " · " + filepath.Base(result.Paths[0]) }, nil
@@ -362,7 +372,7 @@ func (e *editor) selectMedia(i int) {
 }
 
 func (e *editor) finishEdit(previous []clip, at time.Duration) {
-	e.commitTimeline(timelineState{e.Captions, e.MutedLayers, e.PositionedBase, previous, e.Layers}, at)
+	e.commitTimeline(timelineState{e.Notes, e.Captions, e.MutedLayers, e.PositionedBase, previous, e.Layers}, at)
 }
 func (e *editor) commitTimeline(previous timelineState, at time.Duration) {
 	e.recordTimeline(previous)
@@ -487,6 +497,7 @@ func (e *editor) history(from, to *[]timelineState) {
 	}
 	last := len(*from) - 1
 	*to = append(*to, e.timelineState())
+	e.Notes = (*from)[last].notes
 	e.Captions = (*from)[last].captions
 	e.MutedLayers = (*from)[last].muted
 	e.PositionedBase = (*from)[last].positionedBase

@@ -57,6 +57,11 @@ func (p editPlan) duration() time.Duration {
 var signal = regexp.MustCompile(`silence_(start|end):\s*(-?\d+(?:\.\d+)?)|\bpts_time:\s*(-?\d+(?:\.\d+)?)`)
 
 func analyzeClip(ctx context.Context, ffmpeg string, m media, c clip, index int) (clipAnalysis, error) {
+	return analyzeSignals(ctx, ffmpeg, m, c, index, false)
+}
+
+// Rough cuts sample five frames per second. Timeline splits need original frame timestamps.
+func analyzeSignals(ctx context.Context, ffmpeg string, m media, c clip, index int, scenesOnly bool) (clipAnalysis, error) {
 	result := clipAnalysis{Clip: index, DurationMS: c.length().Milliseconds(), Kind: "image", HasAudio: m.Audio}
 	if m.Still {
 		return result, nil
@@ -65,10 +70,13 @@ func analyzeClip(ctx context.Context, ffmpeg string, m media, c clip, index int)
 	result.Kind = "audio"
 	if !m.AudioOnly {
 		result.Kind = "video"
-		args = append(args, "-map", "0:V:0",
-			"-vf", "scale=320:-2,fps=5,select='gt(scene,0.35)',showinfo")
+		filter := "scale=320:-2,"
+		if !scenesOnly {
+			filter += "fps=5,"
+		}
+		args = append(args, "-map", "0:V:0", "-vf", filter+"select='gt(scene,0.35)',showinfo")
 	}
-	if m.Audio {
+	if m.Audio && !scenesOnly {
 		args = append(args, "-map", "0:a:0", "-af", "silencedetect=noise=-35dB:d=0.35")
 	}
 	args = append(args, "-f", "null", "-")

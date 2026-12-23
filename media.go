@@ -182,6 +182,10 @@ func (p exportPreset) videoFilter(fps int) string {
 }
 
 func encode(ctx context.Context, ffmpeg, destination string, p project, preset exportPreset) error {
+	return (delivery{end: p.duration()}).encode(ctx, ffmpeg, destination, p, preset)
+}
+
+func (d delivery) encode(ctx context.Context, ffmpeg, destination string, p project, preset exportPreset) error {
 	if err := p.validateTimeline(p.Clips); err != nil {
 		return err
 	}
@@ -198,6 +202,16 @@ func encode(ctx context.Context, ffmpeg, destination string, p project, preset e
 			}
 		}
 	}
+	if d.start < 0 || d.end <= d.start || d.end > p.duration() {
+		return errors.New("导出区间无效")
+	}
+	if preset.extension == "srt" || preset.extension == "vtt" {
+		lines := d.captions(p)
+		if len(lines) == 0 {
+			return errors.New("区间内没有字幕")
+		}
+		return writeProject(destination, subtitleData(p.Captions, lines, preset.extension == "vtt"))
+	}
 	dir, err := os.MkdirTemp(filepath.Dir(destination), ".omnicut-export-*")
 	if err != nil {
 		return err
@@ -205,6 +219,11 @@ func encode(ctx context.Context, ffmpeg, destination string, p project, preset e
 	defer os.RemoveAll(dir)
 	var files strings.Builder
 	for i, span := range p.renderIntervals() {
+		span.start = max(span.start, d.start)
+		span.end = min(span.end, d.end)
+		if span.end <= span.start {
+			continue
+		}
 		extension := "mp4"
 		if preset.extension == "mp3" {
 			extension = "wav"
@@ -221,7 +240,7 @@ func encode(ctx context.Context, ffmpeg, destination string, p project, preset e
 		return err
 	}
 	output := "output." + preset.extension
-	args, err := p.exportStreams(ctx, ffmpeg, dir, preset)
+	args, err := p.exportStreams(ctx, ffmpeg, dir, preset, d)
 	if err != nil {
 		return err
 	}

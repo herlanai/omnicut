@@ -68,6 +68,17 @@ func (w timeWindow) clipBox(r ui.Rect, start time.Duration, c clip) (ui.Rect, cl
 }
 func (e *editor) timeRuler(w timeWindow, total time.Duration) *ui.Element {
 	ticks := ui.Canvas("ruler", "时间刻度", func(p *ui.Painter, r ui.Rect) {
+		if e.Notes.valid(total) {
+			if box, ok := w.visible(r, e.Notes.In, e.Notes.Out); ok {
+				p.Fill(ui.Rect{X: box.X, Y: r.Y + r.H - 4, W: box.W, H: 4}, accent, 1)
+			}
+		}
+		for _, at := range e.Notes.Marks {
+			if at >= w.start && at <= w.start+w.span && at <= total {
+				x := w.x(r, at)
+				p.Fill(ui.Rect{X: x - 3, Y: r.Y + 17, W: 6, H: 9}, rgb(0xffbf56), 2)
+			}
+		}
 		step := time.Millisecond
 		for n := 0; float64(w.span)/float64(step) > max(1, r.W/100); n++ {
 			if n%3 == 1 {
@@ -130,6 +141,12 @@ func (e *editor) snapStart(r ui.Rect, at, length time.Duration, from, index int)
 		}
 	}
 	consider(0)
+	total := e.duration()
+	for _, mark := range e.Notes.Marks {
+		if mark <= total {
+			consider(mark)
+		}
+	}
 	pos := time.Duration(0)
 	for _, c := range e.Clips {
 		pos += c.length()

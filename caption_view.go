@@ -99,6 +99,8 @@ func (e *editor) captionsDialog() *ui.Element {
 		label("caption-target-label", "字幕语言"), ui.Select("caption-target", "字幕语言", &f.target, targets, func(v string) { f.target.Value = v }).Disabled(e.busy),
 		ui.Checkbox("caption-voice", "导出时按字幕语言配音，降低原声", f.dub, func(v bool) { f.dub = v }).Disabled(e.busy),
 		label("caption-hint", "识别后自动加入时间线。选择翻译语言时，字幕文本会发送给当前 AI 后端。").Wrap(true),
+		action("import-subs", "导入 SRT / WebVTT 并替换字幕", 0, e.busy, e.importSubtitles).Variant(ui.Secondary),
+		label("import-language", "本地导入按主轨时间对齐。语音语言设为自动时，旁白默认使用中文。").Wrap(true),
 		label("caption-progress", f.message).Wrap(true),
 		ui.Row("caption-actions",
 			action("caption-generate", "识别并添加字幕", 142, e.busy, func() { e.generateCaptions(true) }),

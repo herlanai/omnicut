@@ -148,7 +148,7 @@ func (e *editor) view() *ui.Element {
 		titleBarIcon("open-project", "打开工程", "folder-open", e.open).Disabled(e.busy),
 		titleBarIcon("save-project", "保存", "save", e.save).Disabled(e.busy || !e.dirty),
 		titleBarIcon("toggle-right", "切换右侧栏", map[bool]string{true: "panel-right-open", false: "panel-right-close"}[e.rightHidden], func() { e.rightHidden = !e.rightHidden }).Disabled(e.autoEdit != nil),
-		action("export", "导出", 82, e.busy || e.duration() == 0 || e.ffmpeg == "", func() { e.exportOpen = true }).CornerRadius(16).FontWeight(600),
+		action("export", "导出", 82, e.busy || e.duration() == 0 || e.ffmpeg == "", func() { e.rangeOnly = e.Notes.valid(e.duration()); e.exportOpen = true }).CornerRadius(16).FontWeight(600),
 	).Height(headerControlHeight).Gap(9)
 	titleBar := ui.Column("title-bar",
 		ui.Row("title-bar-inset").Height((headerHeight-headerControlHeight)/2),
@@ -167,7 +167,7 @@ func (e *editor) view() *ui.Element {
 		label("status", shortName(e.status, 105)).Grow(1),
 		label("status-format", e.projectFormat()).Width(200),
 	).Height(statusHeight)
-	root := ui.Column("workspace", titleBar, editingArea, status, e.textDialog(), e.titleDialog(), e.exportDialog(), e.aiDialog(), e.editHistoryDialog(), e.settingsDialog(), e.captionsDialog(), e.recordingDialog()).Padding(workspacePadding).Gap(workspaceGap)
+	root := ui.Column("workspace", titleBar, editingArea, status, e.generatorDialog(), e.textDialog(), e.titleDialog(), e.exportDialog(), e.aiDialog(), e.editHistoryDialog(), e.settingsDialog(), e.captionsDialog(), e.recordingDialog()).Padding(workspacePadding).Gap(workspaceGap)
 	return backgroundOf(root, background, 0)
 }
 
@@ -368,6 +368,9 @@ func (e *editor) inspector() *ui.Element {
 	if r := e.autoEdit; r != nil {
 		return panelBox("inspector", title("auto-title", "AI 自动剪辑"), action("auto-stop", "停止并还原", 0, false, func() { e.endAutoEdit(r, "已停止并还原", "已停止自动剪辑，原时间线已还原") }).Variant(ui.Outline), ui.Text("auto-step", e.status).Wrap(true), label("auto-detail", r.detail).Wrap(true))
 	}
+	if e.toolsTab {
+		return e.toolsPanel()
+	}
 	if e.projectTab {
 		return e.projectPanel()
 	}
@@ -561,7 +564,7 @@ func (e *editor) timeline(height float64) *ui.Element {
 
 func (e *editor) exportDialog() *ui.Element {
 	return appDialog("export-dialog", "导出时间线", e.exportOpen, func() { e.exportOpen = false },
-		label("export-settings", "工程画幅 "+e.canvasRatio().label+" · MP4 · H.264 / AAC · "+fmt.Sprint(e.frameRate())+" fps"),
+		e.exportControls(), label("export-settings", "工程画幅 "+e.canvasRatio().label+" · MP4 · H.264 / AAC · "+fmt.Sprint(e.frameRate())+" fps"),
 		ui.Row("export-presets",
 			action("export-720p", "720p", 126, false, func() { e.export(export720p.forCanvas(e.canvasRatio())) }).Variant(ui.Secondary),
 			action("export-1080p", "1080p", 126, false, func() { e.export(export1080p.forCanvas(e.canvasRatio())) }),
@@ -573,6 +576,6 @@ func (e *editor) exportDialog() *ui.Element {
 			action("export-square", "方形 1∶1", 126, false, func() { e.export(exportSquare) }).Variant(ui.Secondary),
 		),
 		label("export-audio-settings", "MP3 音频 · 192 kbps · 立体声"),
-		action("export-mp3", "导出 MP3", 126, false, func() { e.export(exportMP3) }).Variant(ui.Secondary),
+		action("export-mp3", "导出 MP3", 126, false, func() { e.export(exportMP3) }).Variant(ui.Secondary), e.subtitleExports(),
 	)
 }

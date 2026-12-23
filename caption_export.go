@@ -19,12 +19,7 @@ func subtitleTime(d time.Duration) string {
 }
 
 func writeSRT(path string, t captionTrack, lines []timedCaption) error {
-	var b strings.Builder
-	for i, line := range lines {
-		text := strings.Join(strings.Fields(t.Cues[line.index].display()), " ")
-		fmt.Fprintf(&b, "%d\n%s --> %s\n%s\n\n", i+1, subtitleTime(line.start), subtitleTime(line.end), text)
-	}
-	return os.WriteFile(path, []byte(b.String()), 0600)
+	return os.WriteFile(path, subtitleData(t, lines, false), 0600)
 }
 
 func systemVoice(list, lang string) (string, error) {
@@ -61,7 +56,7 @@ func voiceBytes(d time.Duration) int64 {
 }
 
 // Use sample offsets so quiet gaps and clip boundaries survive both MP3 and MP4 export.
-func renderVoice(ctx context.Context, ffmpeg, dir string, p project, lines []timedCaption) error {
+func renderVoice(ctx context.Context, ffmpeg, dir string, p project, lines []timedCaption, length time.Duration) error {
 	voices, err := exec.CommandContext(ctx, "/usr/bin/say", "-v", "?").Output()
 	if err != nil {
 		return err
@@ -71,7 +66,7 @@ func renderVoice(ctx context.Context, ffmpeg, dir string, p project, lines []tim
 		return err
 	}
 	defer out.Close()
-	if err = out.Truncate(voiceBytes(p.duration())); err != nil {
+	if err = out.Truncate(voiceBytes(length)); err != nil {
 		return err
 	}
 	for _, line := range lines {
@@ -137,13 +132,13 @@ func renderVoice(ctx context.Context, ffmpeg, dir string, p project, lines []tim
 	return nil
 }
 
-func (p project) exportStreams(ctx context.Context, ffmpeg, dir string, preset exportPreset) ([]string, error) {
+func (p project) exportStreams(ctx context.Context, ffmpeg, dir string, preset exportPreset, d delivery) ([]string, error) {
 	args := []string{"-f", "concat", "-i", "segments.txt"}
-	lines := p.timelineCaptions()
+	lines := d.captions(p)
 	voice := p.Captions.Dub && len(lines) > 0
 	next := 1
 	if voice {
-		if err := renderVoice(ctx, ffmpeg, dir, p, lines); err != nil {
+		if err := renderVoice(ctx, ffmpeg, dir, p, lines, d.end-d.start); err != nil {
 			return nil, err
 		}
 		args = append(args, "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", "voice.raw")
@@ -159,16 +154,29 @@ func (p project) exportStreams(ctx context.Context, ffmpeg, dir string, preset e
 	if video {
 		args = append(args, "-map", "0:v:0", "-c:v", "copy")
 	}
+	normalize := d.loudness == "-14" || d.loudness == "-16" || d.loudness == "-23"
+	graph := ""
 	if voice {
-		args = append(args, "-filter_complex", "[0:a]volume=0.20[bed];[bed][1:a]amix=inputs=2:duration=first:normalize=0[mix]", "-map", "[mix]")
+		graph = "[0:a]volume=0.20[bed];[bed][1:a]amix=inputs=2:duration=first:normalize=0"
+	}
+	if normalize {
+		if voice {
+			graph += ","
+		} else {
+			graph = "[0:a]"
+		}
+		graph += "loudnorm=I=" + d.loudness + ":TP=-1.5:LRA=11,aresample=48000"
+	}
+	if graph != "" {
+		args = append(args, "-filter_complex", graph+"[mix]", "-map", "[mix]")
 	} else {
 		args = append(args, "-map", "0:a:0")
 	}
 	if !video {
 		return append(args, "-c:a", "libmp3lame", "-b:a", "192k"), nil
 	}
-	if voice {
-		args = append(args, "-c:a", "aac")
+	if graph != "" {
+		args = append(args, "-c:a", "aac", "-b:a", "192k")
 	} else {
 		args = append(args, "-c:a", "copy")
 	}

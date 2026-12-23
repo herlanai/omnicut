@@ -67,8 +67,9 @@ func (e *editor) mediaTabs() *ui.Element {
 }
 func (e *editor) inspectorTabs() *ui.Element {
 	return ui.Row("side-tabs",
-		studioTab("project-tab", "项目", e.projectTab, func() { e.projectTab = true }),
-		studioTab("assistant-tab", "AI 剪辑", !e.projectTab, func() { e.projectTab = false })).Height(28).Grow(1).Gap(2)
+		studioTab("project-tab", "项目", e.projectTab && !e.toolsTab, func() { e.projectTab, e.toolsTab = true, false }),
+		studioTab("assistant-tab", "AI 剪辑", !e.projectTab && !e.toolsTab, func() { e.projectTab, e.toolsTab = false, false }),
+		studioTab("tools-tab", "工具", e.toolsTab, func() { e.toolsTab = true })).Height(28).Grow(1).Gap(2)
 }
 func (e *editor) projectPanel() *ui.Element {
 	header := ui.Row("side-header", e.inspectorTabs(), libraryIcon("rename-shortcut", "修改工程名", "pencil", e.busy, e.editTitle), libraryIcon("side-settings", "设置", "settings-2", e.busy, e.openSettings)).Height(28).Gap(4)

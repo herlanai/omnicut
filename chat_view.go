@@ -66,13 +66,16 @@ func (e *editor) chatPanel() *ui.Element {
 	if c.notice != "" {
 		rows = append(rows, ui.Text("chat-notice", c.notice).Wrap(true).FontSize(12))
 	}
+	if strings.Contains(c.input.String(), "@字幕") {
+		rows = append(rows, label("transcript-disclosure", "本次将发送选区内的字幕文本。未设区间时发送主轨全部台词。").Wrap(true))
+	}
 	thread := ui.ScrollArea("chat-thread", &c.scroll, rows...).Gap(9).Height(1).Grow(1).FollowTail(true).OverlayScrollbars(true)
 	return panelBox("inspector", header, thread, e.chatComposer(), e.modelPopup()).Gap(8)
 }
 
 func (e *editor) chatComposer() *ui.Element {
 	c := &e.chat
-	input := ui.Textarea("chat-input", "剪辑要求", c.input).Placeholder("告诉 AI 你想怎么剪…").Disabled(e.busy).Height(54).
+	input := ui.Textarea("chat-input", "剪辑要求", c.input).Placeholder("输入剪辑要求，@字幕 附上台词…").Disabled(e.busy).Height(54).
 		FocusRing(false).WithSurfacePainter(func(_ *ui.Painter, s ui.SurfaceAppearance) bool { return s.Part == ui.SurfaceBody }, false)
 
 	var items []ui.MenuItem
