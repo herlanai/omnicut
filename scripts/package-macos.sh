@@ -29,6 +29,7 @@ codesign --force --sign - "$contents/Helpers/ffmpeg"
 "$contents/Helpers/ffmpeg" -L > "$contents/Resources/licenses/FFmpeg-notice.txt" 2>&1
 
 sh scripts/package-speech.sh "$contents" "$staging"
+sh scripts/package-voice.sh "$contents" "$staging"
 
 cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

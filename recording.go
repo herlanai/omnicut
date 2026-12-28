@@ -36,7 +36,7 @@ func recorderPath() string {
 	if path := os.Getenv("OMNICUT_RECORDER"); path != "" {
 		return path
 	}
-	exe, err := os.Executable()
+	exe, err := appExecutable()
 	if err != nil {
 		return ""
 	}

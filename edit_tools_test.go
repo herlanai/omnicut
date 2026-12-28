@@ -31,7 +31,7 @@ func TestStudioGenerationAndDelivery(t *testing.T) {
 		t.Fatal("video", v, err)
 	}
 	p := project{Media: []media{v, song}, Clips: []clip{{Out: 2 * time.Second}}, Layers: []videoLayer{{{Clip: clip{Source: 1, Out: time.Second}, Start: time.Second}}}, Captions: captionTrack{Cues: []caption{{Start: time.Second / 4, End: time.Second * 3 / 2, Text: "原文", Translation: "A & B"}}}}
-	d := delivery{time.Second / 2, time.Second * 5 / 4, "-16"}
+	d := delivery{start: time.Second / 2, end: time.Second * 5 / 4, loudness: "-16"}
 	for _, ext := range []string{"srt", "vtt", "mp4", "mp3"} {
 		preset := g.size
 		preset.extension = ext

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"log"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -98,6 +99,9 @@ type editor struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-psn_") && !strings.HasPrefix(os.Args[1], "-NS") {
+		os.Exit(cliMain(os.Args[1:], os.Stdin, os.Stdout))
+	}
 	var app *omnigo.Application
 	var err error
 	app, err = omnigo.New(omnigo.Options{

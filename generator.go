@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -48,9 +48,9 @@ func (e *editor) generatorDialog() *ui.Element {
 	choose := func(id, name string, state *ui.SelectState, opts []ui.Option) *ui.Element {
 		return ui.Select(id, name, state, opts, func(v string) { state.Value = v; f.message = "" }).Disabled(e.busy)
 	}
-	items := []*ui.Element{choose("generate-kind", "生成类型", &f.kind, []ui.Option{{ID: "music", Label: "原创配乐 · WAV"}, {ID: "video", Label: "音乐频谱视频 · MP4"}, {ID: "voice", Label: "文字旁白 · AIFF"}})}
+	items := []*ui.Element{choose("generate-kind", "生成类型", &f.kind, []ui.Option{{ID: "music", Label: "原创配乐 · WAV"}, {ID: "video", Label: "音乐频谱视频 · MP4"}, {ID: "voice", Label: "文字旁白"}})}
 	if f.kind.Value == "voice" {
-		items = append(items, choose("voice-language", "朗读语言", &f.language, subtitleLanguages), ui.Textarea("voice-script", "旁白文稿", f.words).Disabled(e.busy).Placeholder("输入要朗读的文稿…").Height(106), label("voice-engine", "使用 Mac 上已安装的朗读声音。"))
+		items = append(items, choose("voice-language", "朗读语言", &f.language, subtitleLanguages), ui.Textarea("voice-script", "旁白文稿", f.words).Disabled(e.busy).Placeholder("输入要朗读的文稿…").Height(106), label("voice-engine", e.config.Voice.description(f.language.Value)))
 	} else {
 		styles := []ui.Option{{ID: "3", Label: "Lo-Fi"}, {ID: "4", Label: "电影感"}, {ID: "1", Label: "抒情"}, {ID: "2", Label: "舞曲"}, {ID: "5", Label: "放克"}, {ID: "6", Label: "爵士"}, {ID: "0", Label: "琶音"}}
 		items = append(items, choose("music-style", "配乐风格", &f.style, styles),
@@ -67,6 +67,7 @@ func (e *editor) generatorDialog() *ui.Element {
 }
 
 type generation struct {
+	voice                 voiceSettings
 	kind, words, language string
 	score                 audio.Arrangement
 	size                  exportPreset
@@ -78,7 +79,7 @@ func (e *editor) generateAsset() {
 	if f == nil || e.busy {
 		return
 	}
-	g := generation{kind: f.kind.Value, words: strings.TrimSpace(f.words.String()), language: f.language.Value, size: export720p.forCanvas(e.canvasRatio()), fps: e.frameRate()}
+	g := generation{voice: e.config.Voice, kind: f.kind.Value, words: strings.TrimSpace(f.words.String()), language: f.language.Value, size: export720p.forCanvas(e.canvasRatio()), fps: e.frameRate()}
 	if g.kind == "voice" {
 		if g.words == "" || len([]rune(g.words)) > 5000 {
 			f.message = "请输入 1 到 5000 字旁白"
@@ -154,6 +155,9 @@ func (g generation) render(ctx context.Context, ff, dir string) (media, error) {
 		return media{}, err
 	}
 	pattern := map[string]string{"voice": "旁白-*.aiff", "music": "配乐-*.wav", "video": "频谱-*.mp4"}[g.kind]
+	if g.kind == "voice" && g.voice.local(g.language) {
+		pattern = "旁白-*.wav"
+	}
 	file, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return media{}, err
@@ -169,18 +173,19 @@ func (g generation) render(ctx context.Context, ff, dir string) (media, error) {
 		return media{}, err
 	}
 	if g.kind == "voice" {
-		voices, err := exec.CommandContext(ctx, "/usr/bin/say", "-v", "?").Output()
+		work, err := os.MkdirTemp(dir, ".narration-")
 		if err != nil {
 			return media{}, err
 		}
-		voice, err := systemVoice(string(voices), g.language)
+		defer os.RemoveAll(work)
+		speaker := narrator{ctx: ctx, dir: work, config: g.voice}
+		defer speaker.close()
+		generated, err := speaker.speak(g.words, g.language)
 		if err != nil {
 			return media{}, err
 		}
-		cmd := exec.CommandContext(ctx, "/usr/bin/say", "-v", voice, "-o", path, "-f", "-")
-		cmd.Stdin = strings.NewReader(g.words)
-		if err = cmd.Run(); err != nil {
-			return media{}, fmt.Errorf("生成旁白失败：%w", err)
+		if err = os.Rename(generated, path); err != nil {
+			return media{}, err
 		}
 	} else {
 		score, err := audio.Arrange(g.score)

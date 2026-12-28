@@ -4,7 +4,7 @@ omnicut 是面向 macOS Apple Silicon 的原生视频剪辑应用。窗口由 Om
 
 ## 运行
 
-需要 Go 1.26.6 或更新版本。源码使用 OmniGo `v0.1.18`。使用相邻的 OmniGo 源码副本时，可在 omnicut 根目录建立本地工作区：
+需要 Go 1.26.6 或更新版本。源码使用 OmniGo `v0.1.19`。使用相邻的 OmniGo 源码副本时，可在 omnicut 根目录建立本地工作区：
 
 ```sh
 go work init .
@@ -34,7 +34,7 @@ macOS 安装包内置 FFmpeg，安装后可直接导入视频。图像导入使�
 - **台词剪辑**。先在「自动字幕」中识别语音，或导入 UTF-8 的 SRT、WebVTT 文件。导入会按主轨时间替换字幕，可撤销。导入文件中的重叠行和同一源区间的冲突字幕会被拒绝。搜索原文或译文，点击时间码定位。每句旁的三个图标依次用于选择导出区间、编辑字幕、剪掉这次出现的主轨画面和声音。其他图层保留绝对时间。
 - **按镜头切分主轨**。在本地按源帧检测明显的画面变化，保留片段顺序与总时长。闪光、幻灯片切换也可能产生切点，一次撤销即可还原。
 - **标记和区间**。在播放头处添加标记，点击标记时间即可跳转。设置入点和出点后，标尺上会出现一条橙线。标记与区间按绝对时间保存。打开导出时默认使用有效区间，取消勾选可导出全片。MP4、MP3、SRT 和 WebVTT 都遵循该范围。字幕时间从区间起点重新计算。
-- **生成素材**。Omni Motion 在本机生成七种风格的 WAV 配乐，或按工程画幅和帧率渲染带配乐的 720p 频谱视频。可调整小节数、速度和种子，勾选每小节打点后，打开磁吸就能把上层片段对齐到小节。文字旁白使用 macOS 安装的声音生成 AIFF。文件位于 `~/Movies/omnicut/生成素材`。空白工程直接使用第一层，已有内容时从播放头新建独立图层。撤销会移除时间线上的新增片段，媒体库保留文件。
+- **生成素材**。Omni Motion 在本机生成七种风格的 WAV 配乐，或按工程画幅和帧率渲染带配乐的 720p 频谱视频。可调整小节数、速度和种子，勾选每小节打点后，打开磁吸就能把上层片段对齐到小节。文字旁白通过所选语音模型生成 WAV 或 AIFF。文件位于 `~/Movies/omnicut/生成素材`。空白工程直接使用第一层，已有内容时从播放头新建独立图层。撤销会移除时间线上的新增片段，媒体库保留文件。
 - **响度**。在导出面板选择保留原响度或 −14、−16、−23 LUFS。对最终混音使用 FFmpeg 单遍响度归一化，实际响度会受片长与内容影响。
 
 [100 个开源项目的调研和功能取舍](OPEN_SOURCE_EDITORS.md)
@@ -86,11 +86,40 @@ Pi 和 dsh-go 可分别修改模型。在「设置」的「AI 设置」中直接
 
 FFmpeg 在本地提取时长、静音区间和镜头切点，所选后端根据这些信息与剪辑指令生成剪辑点。此版本适合按时长、停顿和镜头切点做粗剪。每次最多分析 40 个片段、合计 20 分钟。
 
+## 命令行与外部模型
+
+macOS 应用和命令行共用一个可执行文件。无参数启动编辑器，传入子命令时无需打开界面。以下示例假设应用已放入「应用程序」。开发包也可以直接运行 `build/omnicut.app/Contents/MacOS/omnicut`。
+
+```sh
+oc=/Applications/omnicut.app/Contents/MacOS/omnicut
+"$oc" help
+"$oc" voices
+"$oc" install --engine kokoro
+printf '%s' '欢迎来到我们的工作室。' | "$oc" tts --engine kokoro --voice 80 --speed 1.05 --out 旁白.mp3
+"$oc" install --engine qwen3
+"$oc" tts --engine qwen3 --voice Serena --text '现在开始今天的演示。' --out 示例.wav
+"$oc" inspect --input 片头.mp4
+"$oc" project --ratio 16:9 --out 演示.omnicut 片头.mp4 正片.mp4
+"$oc" transcribe --input 演示.omnicut --lang zh --out 中文字幕.srt
+"$oc" export --input 演示.omnicut --subtitles 中文字幕.srt --dub --engine qwen3 --voice Vivian --height 720 --out 配音版.mp4
+"$oc" export --input 演示.omnicut --start 0 --end 5 --out 前五秒.mp3
+```
+
+外部代理可先执行 `help` 与 `voices` 获取命令和音色 ID。标准输出只有一条 JSON，成功时返回 `{"ok":true,"result":...}` 和退出码 0，失败时返回 `{"ok":false,"error":"..."}` 和退出码 1。文件生成后返回绝对路径。请使用参数数组启动进程，将模型生成的文本作为 UTF-8 标准输入传给 `tts`，最长 64 KiB。目标目录须存在，已存在的文件不会被覆盖。时间以秒为单位，`inspect` 的总时长为毫秒，单个素材的 Duration 为纳秒。命令行音色与语速仅覆盖本次调用。Kokoro 的中文 ID 为 3–102，英文自动使用 Maple。字幕支持 SRT、WebVTT。语音识别使用工程的主时间线音频，导出时可载入外部字幕，或使用工程已保存的字幕和配音设置。
+
+## 语音模型
+
+打开「设置 → 语音模型」，选择系统声音，或选择 [Kokoro 82M v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) 并下载约 147 MB 的 INT8 模型。下载完成后可选择中文音色、拖动语速、输入试读文稿并点「试听中文」。点击「保存设置」后，文字旁白和导出时的字幕配音共用此设置。默认沿用 macOS 系统声音。
+
+可选 [Qwen3-TTS 0.6B CustomVoice](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit)。Apple Silicon 本地运行，首次安装需要 uv（可用 `brew install uv`），由 uv 准备独立 Python 3.12 环境并从 PyPI 安装 MLX Audio。量化权重约 1.69 GB，另需运行环境空间。安装时访问 Hugging Face，支持通过环境变量 `HF_ENDPOINT` 指定可信镜像。安装会校验两份权重并加载模型，合成时离线运行。9 个预设音色包含温柔的 Serena、醇厚的 Uncle_Fu、北京口音 Dylan 和四川口音 Eric。CLI 的 `--lang` 支持 zh、en、ja、ko、de、fr、es、ru、it、pt。首次合成需要加载模型，字幕批量配音会复用同一个推理进程。
+
+Kokoro 通过 [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html) 在本机运行。中文提供 55 个女声与 45 个男声，点击音色右侧箭头换组，英文使用 Maple，其他语言调用系统已安装的朗读声音。合成过程可离线使用。短字幕会在合成后加速以适配时间段。语音偏好保存在本机，模型目录为 `~/Library/Application Support/omnicut/models/kokoro-int8-multi-lang-v1_1`。源码运行可用 `OMNICUT_TTS` 指定打包版的 `Contents/Helpers/omnicut-tts`，用 `OMNICUT_KOKORO` 指定已解压的模型目录。
+
 ## 字幕与配音
 
 将带人声的片段加入时间线，点击时间线工具栏的「自动字幕」。语音语言可自动检测，也可指定中、英、日、韩、法、德或西班牙语。字幕语言选「保留原文」或目标语言，再点击「识别并添加字幕」。安装包使用本地 Whisper tiny 多语言模型。选择翻译时，当前 AI 后端会收到字幕文本。已有字幕可直接切换译文或原文，再点「更新已有字幕」。
 
-字幕随片段裁剪和移动，并随工程保存。点击字幕轨空白处或「添加字幕」手动输入文字。点击已有字幕可编辑文字、调整时长或删除。同一源素材的重复片段共享字幕。字幕显示在时间线的独立轨道上，MP4 导出包含可开关的字幕轨。勾选配音后，MP4 和 MP3 导出都会使用 macOS 已安装的对应语言声音，按字幕时间混合配音并降低原声。工作台预览播放原声，合成配音在导出时加入。从源码运行时可通过 `OMNICUT_WHISPER` 和 `OMNICUT_WHISPER_MODEL` 指定 whisper-cli 和多语言模型。
+字幕随片段裁剪和移动，并随工程保存。点击字幕轨空白处或「添加字幕」手动输入文字。点击已有字幕可编辑文字、调整时长或删除。同一源素材的重复片段共享字幕。字幕显示在时间线的独立轨道上，MP4 导出包含可开关的字幕轨。勾选配音后，MP4 和 MP3 导出都会使用当前语音设置，按字幕时间混合配音并降低原声。工作台预览播放原声，合成配音在导出时加入。从源码运行时可通过 `OMNICUT_WHISPER` 和 `OMNICUT_WHISPER_MODEL` 指定 whisper-cli 和多语言模型。
 
 ## 打包
 

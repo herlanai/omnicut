@@ -10,6 +10,7 @@ import (
 )
 
 type delivery struct {
+	voice      voiceSettings
 	start, end time.Duration
 	loudness   string
 }
@@ -45,7 +46,7 @@ func subtitleData(t captionTrack, lines []timedCaption, vtt bool) []byte {
 }
 
 func (e *editor) deliveryOptions() delivery {
-	d := delivery{end: e.duration(), loudness: e.loudness.Value}
+	d := delivery{voice: e.config.Voice, end: e.duration(), loudness: e.loudness.Value}
 	if e.rangeOnly && e.Notes.valid(d.end) {
 		d.start, d.end = e.Notes.In, e.Notes.Out
 	}

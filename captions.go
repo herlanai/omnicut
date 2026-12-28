@@ -82,7 +82,7 @@ func (p project) timelineCaptions() []timedCaption {
 }
 
 func speechPaths() (string, string) {
-	exe, _ := os.Executable()
+	exe, _ := appExecutable()
 	contents := filepath.Dir(filepath.Dir(exe))
 	cli := os.Getenv("OMNICUT_WHISPER")
 	if cli == "" {

@@ -19,6 +19,7 @@ import (
 )
 
 type aiSettings struct {
+	Voice                                        voiceSettings `json:",omitzero"`
 	Models                                       agentPreferences
 	CameraShape                                  string `json:",omitempty"`
 	MouseRay, ClickZoom                          bool   `json:",omitempty"`
@@ -34,6 +35,9 @@ func defaultSettings() aiSettings {
 }
 
 func (s aiSettings) validate() error {
+	if err := s.Voice.validate(); err != nil {
+		return err
+	}
 	if err := s.choice(s.Backend).validate(); err != nil {
 		return err
 	}

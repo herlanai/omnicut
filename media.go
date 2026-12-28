@@ -25,9 +25,18 @@ var (
 	dimensionsPattern = regexp.MustCompile(`Video:[^\r\n]*?\b(\d{2,5})x(\d{2,5})\b`)
 )
 
+// Resolve CLI symlinks before looking up signed helpers inside the app bundle.
+func appExecutable() (string, error) {
+	path, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(path)
+}
+
 func findFFmpeg() string {
 	paths := []string{os.Getenv("OMNICUT_FFMPEG")}
-	if executable, err := os.Executable(); err == nil {
+	if executable, err := appExecutable(); err == nil {
 		dir := filepath.Dir(executable)
 		if filepath.Base(dir) == "MacOS" && filepath.Base(filepath.Dir(dir)) == "Contents" {
 			paths = append(paths, filepath.Join(dir, "..", "Helpers", "ffmpeg"))

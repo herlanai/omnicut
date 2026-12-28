@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,6 +71,12 @@ func (s aiSettings) save(path string) error {
 }
 
 type settingsForm struct {
+	voice                                                       voiceSettings
+	speaker, qSpeaker                                           ui.SelectState
+	sample                                                      *ui.TextBuffer
+	installed                                                   bool
+	voiceCancel                                                 context.CancelFunc
+	voiceStatus                                                 string
 	section                                                     string
 	selected                                                    string
 	codex, claude, buddy, pi, piModel, dshModel, ollama, apiKey *ui.TextBuffer
@@ -86,7 +93,8 @@ func (e *editor) openSettings() {
 		s = defaultSettings()
 	}
 	e.pause()
-	e.form = &settingsForm{section: "ai", cameraShape: s.CameraShape, mouseRay: s.MouseRay, clickZoom: s.ClickZoom, selected: s.Backend, codex: ui.NewTextBuffer(s.CodexPath), claude: ui.NewTextBuffer(s.ClaudePath), buddy: ui.NewTextBuffer(s.CodeBuddyPath), pi: ui.NewTextBuffer(s.PiPath), piModel: ui.NewTextBuffer(s.PiModel), dshModel: ui.NewTextBuffer(s.DSHModel), ollama: ui.NewTextBuffer(s.OllamaModel), apiKey: ui.NewTextBuffer("")}
+	dir, _ := voiceModelDir()
+	e.form = &settingsForm{voice: s.Voice.normalized(), sample: ui.NewTextBuffer("欢迎来到剪辑工作室。让我们一起，把精彩的瞬间留在画面里。"), installed: voiceInstalled(dir), section: "ai", cameraShape: s.CameraShape, mouseRay: s.MouseRay, clickZoom: s.ClickZoom, selected: s.Backend, codex: ui.NewTextBuffer(s.CodexPath), claude: ui.NewTextBuffer(s.ClaudePath), buddy: ui.NewTextBuffer(s.CodeBuddyPath), pi: ui.NewTextBuffer(s.PiPath), piModel: ui.NewTextBuffer(s.PiModel), dshModel: ui.NewTextBuffer(s.DSHModel), ollama: ui.NewTextBuffer(s.OllamaModel), apiKey: ui.NewTextBuffer("")}
 }
 func (e *editor) settingsDialog() *ui.Element {
 	f := e.form
@@ -141,6 +149,7 @@ func (e *editor) settingsDialog() *ui.Element {
 	}
 	menu := ui.Sidebar("settings-menu", f.section, []ui.NavigationItem{
 		{ID: "ai", Label: "AI 设置", Action: func() { f.section = "ai" }},
+		{ID: "voice", Label: "语音模型", Action: func() { f.section = "voice" }},
 		{ID: "recording", Label: "录屏设置", Action: func() { f.section = "recording" }},
 	}).Width(120).Padding(6).Label("设置分类")
 	if f.section == "recording" {
@@ -154,15 +163,28 @@ func (e *editor) settingsDialog() *ui.Element {
 			label("click-zoom-hint", "录制时，画面会平滑放大到点击处，短暂停留后恢复全景。").Wrap(true),
 		}
 	}
+	if f.section == "voice" {
+		controls = e.voiceControls(f)
+	}
 	body := ui.Row("settings-body", backgroundOf(menu, inset, 6), ui.Column("settings-"+f.section+"-section", controls...).Gap(8).Grow(1)).Gap(16)
 	controls = []*ui.Element{body}
-	close := func() { e.form = nil }
+	close := func() {
+		if f.voiceCancel != nil {
+			f.voiceCancel()
+		}
+		e.form = nil
+	}
 	if f.message != "" {
 		controls = append(controls, label("settings-error", f.message).Wrap(true))
 	}
-	controls = append(controls, ui.Row("settings-actions", spacer("settings-action-space"), action("settings-cancel", "取消", 75, false, close).Variant(ui.Secondary), action("settings-save", "保存设置", 100, false, func() {
+	controls = append(controls, ui.Row("settings-actions", spacer("settings-action-space"), action("settings-cancel", "取消", 75, false, close).Variant(ui.Secondary), action("settings-save", "保存设置", 100, e.busy, func() {
 		val := func(b *ui.TextBuffer) string { return strings.TrimSpace(b.String()) }
-		s := aiSettings{Models: e.config.Models, CameraShape: f.cameraShape, MouseRay: f.mouseRay, ClickZoom: f.clickZoom, Backend: f.selected, CodexPath: val(f.codex), ClaudePath: val(f.claude), PiPath: val(f.pi), CodeBuddyPath: val(f.buddy), PiModel: val(f.piModel), DSHModel: val(f.dshModel), OllamaModel: val(f.ollama), DeepSeekKey: e.config.DeepSeekKey, KeyFile: e.config.KeyFile}
+		if f.voice.Engine == "kokoro" && !f.installed || f.voice.Engine == "qwen3" && !qwenInstalled() {
+			f.section = "voice"
+			f.voiceStatus = "请先下载模型，或选择系统声音"
+			return
+		}
+		s := aiSettings{Voice: f.voice, Models: e.config.Models, CameraShape: f.cameraShape, MouseRay: f.mouseRay, ClickZoom: f.clickZoom, Backend: f.selected, CodexPath: val(f.codex), ClaudePath: val(f.claude), PiPath: val(f.pi), CodeBuddyPath: val(f.buddy), PiModel: val(f.piModel), DSHModel: val(f.dshModel), OllamaModel: val(f.ollama), DeepSeekKey: e.config.DeepSeekKey, KeyFile: e.config.KeyFile}
 		if key := val(f.apiKey); key != "" || f.clearKey {
 			s.DeepSeekKey = key
 			s.KeyFile = ""

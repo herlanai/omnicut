@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -56,11 +56,9 @@ func voiceBytes(d time.Duration) int64 {
 }
 
 // Use sample offsets so quiet gaps and clip boundaries survive both MP3 and MP4 export.
-func renderVoice(ctx context.Context, ffmpeg, dir string, p project, lines []timedCaption, length time.Duration) error {
-	voices, err := exec.CommandContext(ctx, "/usr/bin/say", "-v", "?").Output()
-	if err != nil {
-		return err
-	}
+func renderVoice(ctx context.Context, ffmpeg, dir string, p project, lines []timedCaption, length time.Duration, config voiceSettings) error {
+	speaker := narrator{ctx: ctx, dir: dir, config: config}
+	defer speaker.close()
 	out, err := os.Create(filepath.Join(dir, "voice.raw"))
 	if err != nil {
 		return err
@@ -75,20 +73,11 @@ func renderVoice(ctx context.Context, ffmpeg, dir string, p project, lines []tim
 		if lang == "" {
 			lang = c.Language
 		}
-		voice, err := systemVoice(string(voices), lang)
+		path, err := speaker.speak(c.display(), lang)
 		if err != nil {
 			return err
 		}
-		text := filepath.Join(dir, "line.txt")
-		if err = os.WriteFile(text, []byte(c.display()), 0600); err != nil {
-			return err
-		}
-		cmd := exec.CommandContext(ctx, "/usr/bin/say", "-v", voice, "-o", "line.aiff", "-f", text)
-		cmd.Dir = dir
-		if err = cmd.Run(); err != nil {
-			return fmt.Errorf("生成 %s 配音失败：%w", lang, err)
-		}
-		if err = runFFmpeg(ctx, ffmpeg, dir, "-y", "-i", "line.aiff", "-ar", "24000", "-ac", "1", "-f", "s16le", "line.raw"); err != nil {
+		if err = runFFmpeg(ctx, ffmpeg, dir, "-y", "-i", path, "-ar", "24000", "-ac", "1", "-f", "s16le", "line.raw"); err != nil {
 			return err
 		}
 		size, err := os.Stat(filepath.Join(dir, "line.raw"))
@@ -96,7 +85,7 @@ func renderVoice(ctx context.Context, ffmpeg, dir string, p project, lines []tim
 			return err
 		}
 		if size.Size() == 0 {
-			return errors.New("系统语音未生成声音，请检查已安装的声音")
+			return errors.New("未生成声音，请检查已安装的声音")
 		}
 		limit := voiceBytes(line.end) - voiceBytes(line.start)
 		if limit <= 0 {
@@ -138,7 +127,7 @@ func (p project) exportStreams(ctx context.Context, ffmpeg, dir string, preset e
 	voice := p.Captions.Dub && len(lines) > 0
 	next := 1
 	if voice {
-		if err := renderVoice(ctx, ffmpeg, dir, p, lines, d.end-d.start); err != nil {
+		if err := renderVoice(ctx, ffmpeg, dir, p, lines, d.end-d.start, d.voice); err != nil {
 			return nil, err
 		}
 		args = append(args, "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", "voice.raw")
